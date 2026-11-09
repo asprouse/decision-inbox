@@ -1,0 +1,245 @@
+// The inbox: every herdr agent, with the decision it's waiting on (if any).
+// Classifications are cached by the session's last message, so only changed sessions cost a model call.
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { HOME, ROOT } from "./config.mjs";
+import * as herdr from "./herdr.mjs";
+import { classify } from "./classify.mjs";
+import { gitInfo } from "./git.mjs";
+import { lastTurn } from "./transcript.mjs";
+
+export { ROOT };
+const STATE_DIR = HOME;
+const STATE_FILE = join(STATE_DIR, "state.json");
+const CONCURRENCY = 4;
+// Bump when the classification schema changes, so cached results are redone.
+const CLASSIFY_VERSION = 9;
+
+export async function loadState() {
+  try {
+    return JSON.parse(await readFile(STATE_FILE, "utf8"));
+  } catch {
+    return { cache: {}, dismissed: {}, snoozed: {}, explaining: {}, log: [] };
+  }
+}
+
+export async function saveState(state) {
+  await mkdir(STATE_DIR, { recursive: true });
+  const tmp = `${STATE_FILE}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(state, null, 2));
+  await rename(tmp, STATE_FILE);
+}
+
+function repoName(cwd) {
+  // ~/.herdr/worktrees/<repo>/<worktree> and <repo>/.claude/worktrees/<wt> both name the repo.
+  const m = cwd.match(/\.herdr\/worktrees\/([^/]+)\/([^/]+)/) || cwd.match(/([^/]+)\/\.claude\/worktrees\/([^/]+)/);
+  return m ? `${m[1]}/${m[2]}` : basename(cwd);
+}
+
+const hash = (s) => createHash("sha1").update(s).digest("hex").slice(0, 12);
+
+// Collect sessions from herdr and the transcripts, without calling the model.
+export async function collect() {
+  const self = process.env.HERDR_PANE_ID;
+  const agents = (await herdr.listAgents()).filter(
+    (a) => a.agent === "claude" && a.pane_id !== self && !(a.cwd || "").startsWith(ROOT),
+  );
+  return Promise.all(
+    agents.map(async (a) => {
+      const sessionId = a.agent_session?.value;
+      const turn = sessionId ? await lastTurn(sessionId, a.cwd).catch(() => null) : null;
+      const status = a.agent_status;
+      const g = await gitInfo(a.cwd);
+      return {
+        pane: a.pane_id,
+        sessionId,
+        status,
+        cwd: a.cwd,
+        repo: repoName(a.cwd || ""),
+        title: turn?.title || a.terminal_title_stripped || a.pane_id,
+        branch: g ? g.branch : turn?.branch === "HEAD" ? null : turn?.branch,
+        github: g?.github ?? null,
+        repoName: g?.repo ?? basename(a.cwd || ""),
+        worktree: g?.worktree ?? null,
+        prompt: turn?.prompt,
+        history: turn?.history,
+        brief: turn?.brief,
+        said: turn?.said,
+        pendingAsk: turn?.pendingAsk,
+        // Blocked: the tool call it's asking permission for, read from the transcript.
+        pendingTool: status === "blocked" ? turn?.pendingTool ?? null : null,
+        lastAt: turn?.lastAt,
+        // What the classification depends on; when it changes we classify again.
+        // The decision's identity, and what its summary depends on: the session's last message,
+        // and for a blocked session the tool call it's waiting on.
+        key: `msg:${turn?.lastUuid}${status === "blocked" && turn?.pendingTool ? `:blocked` : ""}`,
+        // Your move even though herdr says working: the turn ended and only background agents run.
+        yourMove: status === "working" && Boolean(turn?.turnEnded),
+      };
+    }),
+  );
+}
+
+// Returns inbox items. `onProgress` is called as classifications finish.
+export async function scan({ classifyNew = true, onProgress } = {}) {
+  let state = await loadState();
+  const sessions = await collect();
+  const now = Date.now();
+
+  const todo = sessions.filter(
+    // A working session is read once its turn has ended (background agents may still be running).
+    (s) => (s.status !== "working" || s.yourMove) && !s.brief && (s.said || s.pendingTool || s.pendingAsk) && !isCurrent(state.cache[s.sessionId], s),
+  );
+
+  if (classifyNew && todo.length) {
+    const fresh = {};
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const s = todo[i++];
+        try {
+          const result = await classify(s);
+          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() };
+        } catch (e) {
+          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, error: e.message, at: new Date().toISOString() };
+        }
+        onProgress?.(s);
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    // Merge into the latest state, so dismissals made while we were classifying survive.
+    state = await loadState();
+    Object.assign(state.cache, fresh);
+    await saveState(state);
+  }
+
+  return sessions.map((s) => toItem(s, state, now)).sort(byPriority);
+}
+
+const isCurrent = (cached, s) => cached?.key === s.key && cached.v === CLASSIFY_VERSION;
+
+function toItem(s, state, now) {
+  // A brief the session filed itself beats a summary written from outside.
+  const cached = s.brief ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : state.cache[s.sessionId];
+  const fresh = isCurrent(cached, s);
+  const decision = fresh ? cached.result : null;
+  let inbox;
+  if (s.status === "working" && !s.yourMove) inbox = "working";
+  else if (!fresh) inbox = "pending"; // not classified yet
+  else if (cached.error) inbox = "error";
+  else if (state.dismissed[s.sessionId] === s.key) inbox = "dismissed";
+  else if (state.snoozed[s.sessionId] && Date.parse(state.snoozed[s.sessionId]) > now) inbox = "snoozed";
+  else if (["fyi", "none"].includes(decision.kind)) inbox = "quiet";
+  else if (decision.kind === "next_step") inbox = "next";
+  else inbox = "open";
+  return {
+    id: s.pane,
+    // Stable for one decision: the session plus the message it's waiting on.
+    decisionId: s.sessionId ? `${s.sessionId.slice(0, 8)}-${hash(s.key).slice(0, 6)}` : null,
+    explainRequested: state.explaining?.[s.sessionId]?.key === s.key ? state.explaining[s.sessionId].at : null,
+    explainPaused: s.explainPaused,
+    pane: s.pane,
+    sessionId: s.sessionId,
+    status: s.status,
+    repo: s.repo,
+    cwd: s.cwd,
+    title: s.title,
+    branch: s.branch,
+    github: s.github,
+    repoName: s.repoName,
+    worktree: s.worktree,
+    backgroundWork: Boolean(s.yourMove),
+    // The session's own last message, shown as written: it's usually the clearest statement of the ask.
+    message: s.said ? s.said.slice(-20_000) : null,
+    waitingSince: s.status === "working" && !s.yourMove ? null : s.lastAt,
+    key: s.key,
+    inbox,
+    decision,
+    error: fresh ? cached.error : undefined,
+  };
+}
+
+const INBOX_ORDER = { open: 0, error: 1, next: 2, pending: 3, snoozed: 4, quiet: 5, dismissed: 6, working: 7 };
+const URGENCY = { high: 0, normal: 1, low: 2 };
+
+function byPriority(a, b) {
+  return (
+    INBOX_ORDER[a.inbox] - INBOX_ORDER[b.inbox] ||
+    (a.status === "blocked" ? -1 : 0) - (b.status === "blocked" ? -1 : 0) ||
+    (URGENCY[a.decision?.urgency] ?? 1) - (URGENCY[b.decision?.urgency] ?? 1) ||
+    (a.waitingSince ?? "").localeCompare(b.waitingSince ?? "")
+  );
+}
+
+// Answer a decision: type the reply into the session (or press a menu key if it's blocked).
+export async function answer(item, { text, queue = false }) {
+  // Claude Code queues a prompt sent while it's working; only do that when the caller means to.
+  if (item.status === "working" && !queue) throw new Error(`${item.pane} is working; answer once it's idle`);
+  if (item.status === "blocked") throw new Error(`${item.pane} is waiting on a prompt in the session; open it in herdr to answer`);
+  if (!text) throw new Error("nothing to send");
+  await herdr.prompt(item.pane, text);
+  const state = await loadState();
+  state.log = [...(state.log || []).slice(-499), { at: new Date().toISOString(), pane: item.pane, title: item.title, question: item.decision?.question, sent: text }];
+  await saveState(state);
+}
+
+// Ask the session to write an explainer for the decision it's waiting on.
+export async function requestExplain(item) {
+  if (!["idle", "done", "unknown"].includes(item.status) && !item.backgroundWork) throw new Error(`${item.title} is ${item.status}; ask once it's idle`);
+  const state = await loadState();
+  if (state.explaining?.[item.sessionId]?.key === item.key) return; // already asked for this decision
+  // Plain words rather than /decisions:explain, so sessions started before the plugin can follow it too.
+  await herdr.prompt(item.pane, `[decision-inbox explain ${item.decisionId}] Write a visual explainer for the decision you're waiting on me for: use the decisions:explain skill if you have it, or run \`${join(ROOT, "bin", "decisions.mjs")} explainer guide\` and follow it. Decision branch, decision id ${item.decisionId}.`);
+  state.explaining = { ...(state.explaining || {}), [item.sessionId]: { key: item.key, at: new Date().toISOString() } };
+  await saveState(state);
+}
+
+export async function dismiss(item) {
+  const state = await loadState();
+  state.dismissed[item.sessionId] = item.key;
+  await saveState(state);
+}
+
+export async function snooze(item, minutes = 60) {
+  const state = await loadState();
+  state.snoozed[item.sessionId] = new Date(Date.now() + minutes * 60_000).toISOString();
+  await saveState(state);
+}
+
+export function find(items, ref) {
+  return items.find((i) => i.id === ref || i.sessionId === ref || i.sessionId?.startsWith(ref));
+}
+
+// Give each agent one line in herdr's sidebar, as the $line token: its open decision if it has
+// one, otherwise the session's title. Tokens expire, so a stopped server leaves nothing stale.
+const SIDEBAR_TTL_MS = 5 * 60_000;
+
+export function sidebarText(item) {
+  if (item.inbox === "next") return `› ${item.decision.headline}`;
+  if (item.inbox !== "open") return item.title;
+  return `${item.status === "blocked" ? "■" : "⚑"} ${item.decision.headline}`;
+}
+
+export async function publish(items) {
+  await Promise.all(
+    items.map((i) =>
+      Promise.all([herdr.setToken(i.pane, "line", sidebarText(i), SIDEBAR_TTL_MS), herdr.clearToken(i.pane, "decision")]).catch(() => {}),
+    ),
+  );
+}
+
+// The walkthrough agent lives in its own "Decisions" workspace, reachable from anywhere.
+export async function openWalkthrough() {
+  const LABEL = "Decisions";
+  let ws = (await herdr.listWorkspaces()).find((w) => w.label === LABEL);
+  if (!ws) {
+    const created = await herdr.createWorkspace(LABEL, ROOT);
+    ws = created.workspace ?? created;
+  }
+  const panes = await herdr.listPanes(ws.workspace_id);
+  const running = panes.find((p) => p.agent === "claude");
+  if (!running) await herdr.runInPane(panes[0].pane_id, "claude '/decisions'");
+  await herdr.focusWorkspace(ws.workspace_id);
+  return { workspace: ws.workspace_id, started: !running };
+}

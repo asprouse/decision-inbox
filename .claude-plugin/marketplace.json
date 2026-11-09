@@ -1,0 +1,12 @@
+{
+  "name": "decision-inbox",
+  "description": "The decision inbox for Claude Code sessions in herdr",
+  "owner": { "name": "Quinn" },
+  "plugins": [
+    {
+      "name": "decisions",
+      "description": "Send the decisions a session needs from you to the decision inbox as self-contained briefs, and write visual explainers.",
+      "source": "./plugin"
+    }
+  ]
+}

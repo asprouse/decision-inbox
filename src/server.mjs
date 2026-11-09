@@ -1,0 +1,214 @@
+// The web inbox and the explainer host.
+//   /            the decision inbox
+//   /x/          explainers, each at /x/<slug>/
+//   /kit/        the explainer kit and its reference page
+//   /api/...     inbox actions (needs the token the inbox page carries)
+// The server also keeps herdr's sidebar current with each session's open decision.
+import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, resolve } from "node:path";
+import { HOME, HOST, PORT, PUBLIC_URL, ROOT } from "./config.mjs";
+import * as explainers from "./explainers.mjs";
+import * as herdr from "./herdr.mjs";
+import * as inbox from "./inbox.mjs";
+
+const SCAN_MS = Number(process.env.DECISIONS_SCAN_SECONDS || 15) * 1000;
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+// Static trees: URL prefix → directory. Kit and vendor files are fetched by sandboxed
+// explainer pages (an opaque origin), so they're served with open CORS.
+const STATIC = [
+  ["/kit/", join(ROOT, "kit"), true],
+  ["/vendor/mermaid/", join(ROOT, "node_modules", "mermaid", "dist"), true],
+  ["/vendor/layout-elk/", join(ROOT, "node_modules", "@mermaid-js", "layout-elk", "dist"), true],
+  ["/vendor/marked/", join(ROOT, "node_modules", "marked", "lib"), false],
+  ["/vendor/dompurify/", join(ROOT, "node_modules", "dompurify", "dist"), false],
+  ["/app/", join(ROOT, "web"), false],
+];
+
+async function loadToken() {
+  const file = join(HOME, "token");
+  try {
+    return (await readFile(file, "utf8")).trim();
+  } catch {
+    await mkdir(HOME, { recursive: true });
+    const t = randomBytes(24).toString("hex");
+    await writeFile(file, t, { mode: 0o600 });
+    return t;
+  }
+}
+
+function allowedHosts() {
+  const hosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, new URL(PUBLIC_URL).host]);
+  for (const h of (process.env.DECISIONS_ALLOWED_HOSTS || "").split(",")) if (h.trim()) hosts.add(h.trim());
+  return hosts;
+}
+
+export async function serve() {
+  const token = await loadToken();
+  const hosts = allowedHosts();
+  const live = { items: [], scannedAt: null, scanning: false, error: null };
+
+  async function rescan() {
+    if (live.scanning) return;
+    live.scanning = true;
+    try {
+      // Show sessions right away; briefs for changed sessions arrive when classified.
+      live.items = await inbox.scan({ classifyNew: false });
+      live.items = await inbox.scan();
+      live.scannedAt = new Date().toISOString();
+      live.error = null;
+      await inbox.publish(live.items);
+    } catch (e) {
+      live.error = e.message;
+    } finally {
+      live.scanning = false;
+    }
+  }
+
+  async function snapshot() {
+    const xs = await explainers.list();
+    const byDecision = new Map(xs.filter((x) => x.decision).map((x) => [x.decision, x]));
+    return {
+      items: live.items.map((i) => ({ ...i, explainer: byDecision.get(i.decisionId) ?? null })),
+      explainers: xs,
+      scannedAt: live.scannedAt,
+      scanning: live.scanning,
+      error: live.error,
+    };
+  }
+
+  async function act(body) {
+    const items = live.items.length ? live.items : await inbox.scan({ classifyNew: false });
+    const item = inbox.find(items, body.id);
+    if (!item) throw Object.assign(new Error(`no session ${body.id}`), { status: 404 });
+    return item;
+  }
+
+  const api = {
+    "GET /api/inbox": async () => snapshot(),
+    "POST /api/rescan": async () => (await rescan(), snapshot()),
+    "POST /api/send": async (b) => {
+      const item = await act(b);
+      await inbox.answer(item, { text: b.text, queue: Boolean(b.queue) });
+      await inbox.dismiss(item);
+      rescan();
+      return { ok: true };
+    },
+    // Rescan right away so the inbox shows the request (and the session working) without waiting.
+    "POST /api/explain": async (b) => {
+      await inbox.requestExplain(await act(b));
+      live.items = await inbox.scan({ classifyNew: false });
+      return snapshot();
+    },
+    "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
+    "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
+    "POST /api/focus": async (b) => (await herdr.focus((await act(b)).pane), { ok: true }),
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      if (!hosts.has(req.headers.host)) return send(res, 421, "text/plain", "unknown host");
+      const url = new URL(req.url, PUBLIC_URL);
+      const path = decodeURIComponent(url.pathname);
+
+      if (path === "/api/health") return json(res, 200, { ok: true });
+      if (path.startsWith("/api/")) {
+        if (req.headers["x-decisions-token"] !== token) return json(res, 403, { error: "missing or wrong token" });
+        const handler = api[`${req.method} ${path}`];
+        if (!handler) return json(res, 404, { error: "no such endpoint" });
+        const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+        return json(res, 200, await handler(body));
+      }
+
+      if (path === "/" || path === "/index.html") {
+        const html = (await readFile(join(ROOT, "web", "index.html"), "utf8")).replace("{{token}}", token);
+        return send(res, 200, TYPES[".html"], html, { "cache-control": "no-store" });
+      }
+
+      if (path === "/x" || path === "/x/") return send(res, 200, TYPES[".html"], await explainerIndex(), { "cache-control": "no-store" });
+      if (path.startsWith("/x/")) {
+        let file = explainers.fileFor(path.slice(3));
+        if (!file) return send(res, 404, "text/plain", "not found");
+        if (path.endsWith("/")) file = join(file, "index.html");
+        else if ((await stat(file).catch(() => null))?.isDirectory()) return redirect(res, `${path}/`);
+        // Sandboxed: an explainer's scripts run in an opaque origin and can't call the API.
+        return sendFile(res, file, { "content-security-policy": "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads", "cache-control": "no-cache" });
+      }
+
+      for (const [prefix, dir, cors] of STATIC) {
+        if (path === prefix.slice(0, -1)) return redirect(res, prefix);
+        if (!path.startsWith(prefix)) continue;
+        const rel = path.slice(prefix.length) || "index.html";
+        const file = resolve(dir, rel);
+        if (!file.startsWith(dir + "/") && file !== dir) break;
+        // Kit and app files change with the code, so browsers revalidate them; vendor files are fixed per install.
+        const headers = { ...(cors ? { "access-control-allow-origin": "*" } : {}), ...(prefix.startsWith("/vendor/") ? {} : { "cache-control": "no-cache" }) };
+        return sendFile(res, (await stat(file).catch(() => null))?.isDirectory() ? join(file, "index.html") : file, headers);
+      }
+      send(res, 404, "text/plain", "not found");
+    } catch (e) {
+      json(res, e.status || 500, { error: e.message });
+    }
+  });
+
+  await new Promise((ok, fail) => server.once("error", fail).listen(PORT, HOST, ok));
+  console.log(`decision inbox on ${PUBLIC_URL} (listening on ${HOST}:${PORT})`);
+  rescan();
+  setInterval(rescan, SCAN_MS);
+  return server;
+}
+
+function readBody(req) {
+  return new Promise((ok, fail) => {
+    let s = "";
+    req.on("data", (d) => {
+      s += d;
+      if (s.length > 1e6) req.destroy();
+    });
+    req.on("end", () => ok(s));
+    req.on("error", fail);
+  });
+}
+
+function send(res, status, type, body, headers = {}) {
+  res.writeHead(status, { "content-type": type, "x-content-type-options": "nosniff", ...headers });
+  res.end(body);
+}
+const json = (res, status, obj) => send(res, status, "application/json", JSON.stringify(obj), { "cache-control": "no-store" });
+const redirect = (res, to) => (res.writeHead(302, { location: to }), res.end());
+
+async function sendFile(res, file, headers = {}) {
+  const st = await stat(file).catch(() => null);
+  if (!st?.isFile()) return send(res, 404, "text/plain", "not found");
+  res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] || "application/octet-stream", "content-length": st.size, "x-content-type-options": "nosniff", ...headers });
+  createReadStream(file).pipe(res);
+}
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+async function explainerIndex() {
+  const xs = await explainers.list();
+  const rows = xs
+    .map((x) => `<tr><td><a href="${esc(x.path)}">${esc(x.title)}</a>${x.description ? `<br><span class="x-muted">${esc(x.description)}</span>` : ""}</td><td>${x.decision ? '<span class="x-chip warn">decision</span>' : '<span class="x-chip">explainer</span>'}${x.draft ? ' <span class="x-chip">draft</span>' : ""}</td><td class="num">${esc(x.updated.slice(0, 16).replace("T", " "))}</td></tr>`)
+    .join("");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Explainers</title><link rel="stylesheet" href="/kit/explainer.css"></head><body><main class="x-page"><header class="x-masthead"><span class="x-eyebrow"><a href="/">Decision inbox</a> · <a href="/kit/">Kit</a></span><h1>Explainers</h1><p class="x-lede">${xs.length} pages, newest first.</p></header><section><div class="x-table"><table><thead><tr><th>Title</th><th>Kind</th><th class="num">Updated</th></tr></thead><tbody>${rows || '<tr><td colspan="3">None yet. Ask any session for one with /explain.</td></tr>'}</tbody></table></div></section></main></body></html>`;
+}

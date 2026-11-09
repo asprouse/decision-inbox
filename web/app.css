@@ -1,0 +1,256 @@
+/* Decision inbox. Looks like herdr: Catppuccin (Mocha dark, Latte light), monospace,
+   flat panels separated by rules. One focal point per screen: the question. */
+:root {
+  color-scheme: dark;
+  --crust: #11111b; --mantle: #181825; --base: #1e1e2e;
+  --surface0: #313244; --surface1: #45475a; --surface2: #585b70;
+  --overlay0: #6c7086; --overlay1: #7f849c; --subtext0: #a6adc8; --subtext1: #bac2de; --text: #cdd6f4;
+  --lavender: #b4befe; --blue: #89b4fa; --sapphire: #74c7ec; --teal: #94e2d5; --green: #a6e3a1;
+  --yellow: #f9e2af; --peach: #fab387; --red: #f38ba8; --mauve: #cba6f7;
+  --on-accent: #1e1e2e;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --crust: #dce0e8; --mantle: #e6e9ef; --base: #eff1f5;
+  --surface0: #ccd0da; --surface1: #bcc0cc; --surface2: #acb0be;
+  --overlay0: #9ca0b0; --overlay1: #8c8fa1; --subtext0: #6c6f85; --subtext1: #5c5f77; --text: #4c4f69;
+  --lavender: #7287fd; --blue: #1e66f5; --sapphire: #209fb5; --teal: #179299; --green: #40a02b;
+  --yellow: #df8e1d; --peach: #fe640b; --red: #d20f39; --mauve: #8839ef;
+  --on-accent: #eff1f5;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --crust: #dce0e8; --mantle: #e6e9ef; --base: #eff1f5;
+    --surface0: #ccd0da; --surface1: #bcc0cc; --surface2: #acb0be;
+    --overlay0: #9ca0b0; --overlay1: #8c8fa1; --subtext0: #6c6f85; --subtext1: #5c5f77; --text: #4c4f69;
+    --lavender: #7287fd; --blue: #1e66f5; --sapphire: #209fb5; --teal: #179299; --green: #40a02b;
+    --yellow: #df8e1d; --peach: #fe640b; --red: #d20f39; --mauve: #8839ef;
+    --on-accent: #eff1f5;
+  }
+}
+
+* { box-sizing: border-box; }
+body.app { margin: 0; height: 100vh; overflow: hidden; display: grid; grid-template-columns: 340px 1fr; background: var(--base); color: var(--text); font: 13px/1.55 var(--mono); font-variant-ligatures: none; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 1px solid var(--lavender); outline-offset: 1px; }
+kbd { font: inherit; font-size: 11px; color: var(--subtext0); background: var(--surface0); border-radius: 3px; padding: 0 4px; margin: 0 2px; }
+.grow { flex: 1; }
+.dim { color: var(--overlay1); }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+
+.btn { font: inherit; font-size: 12px; color: var(--text); background: var(--surface0); border: 0; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+.btn:hover { background: var(--surface1); }
+.btn.ghost { background: transparent; color: var(--subtext0); }
+.btn.ghost:hover { background: var(--surface0); color: var(--text); }
+.btn.primary { background: var(--green); color: var(--on-accent); font-weight: 700; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Sidebar: like herdr's agent panel. Name line, then one dim line. */
+.side { background: var(--mantle); border-right: 1px solid var(--surface0); display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; }
+.side-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px 16px; }
+.brand { font-weight: 700; color: var(--lavender); }
+.count { font-size: 11.5px; padding: 0 6px; border-radius: 3px; }
+.count.warn { color: var(--on-accent); background: var(--yellow); }
+.count.good { color: var(--on-accent); background: var(--green); }
+.side-status { padding: 0 16px 6px; font-size: 11px; color: var(--overlay0); }
+.list { overflow-y: auto; padding-bottom: 12px; }
+.group { display: flex; justify-content: space-between; padding: 14px 16px 4px; font-size: 11px; color: var(--overlay0); }
+.row { display: grid; grid-template-columns: 18px 1fr auto; column-gap: 6px; padding: 5px 12px 5px 14px; color: inherit; text-decoration: none; border-left: 2px solid transparent; }
+.row:hover { background: var(--surface0); text-decoration: none; }
+.row.sel { background: var(--base); border-left-color: var(--lavender); }
+.glyph { font-size: 11px; line-height: 20px; color: var(--overlay0); }
+.glyph.high, .glyph.blocked { color: var(--red); }
+.glyph.normal { color: var(--yellow); }
+.glyph.low { color: var(--blue); }
+.glyph.working { color: var(--teal); }
+.row .head { font-weight: 700; color: var(--subtext1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.sel .head { color: var(--text); }
+.row .age { font-size: 11px; color: var(--overlay0); line-height: 20px; }
+.row .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--overlay0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .xi { color: var(--mauve); }
+.side-foot { display: flex; align-items: center; gap: 4px; white-space: nowrap; border-top: 1px solid var(--surface0); padding: 8px 14px; font-size: 11px; color: var(--overlay0); }
+.side-foot a { color: var(--subtext0); }
+
+/* Main: one slim bar, then the decision. */
+.main { overflow-y: auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 40px; background: var(--mantle); border-bottom: 1px solid var(--surface0); font-size: 12px; }
+.crumbs { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; color: var(--subtext0); }
+.crumbs a { color: var(--subtext1); }
+.crumbs .wt { color: var(--mauve); }
+.crumbs .br, .crumbs a.br { color: var(--teal); }
+.crumbs .sep { color: var(--surface2); }
+.tabs { display: flex; height: 100%; }
+.tab { font: inherit; font-size: 12px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--overlay1); padding: 0 10px; cursor: pointer; display: inline-flex; align-items: center; }
+.tab:hover { color: var(--text); text-decoration: none; }
+.tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--lavender); }
+.tab.explain { color: var(--mauve); }
+.tab.busy { cursor: default; color: var(--subtext0); }
+.actions { display: flex; gap: 4px; }
+
+.body { padding: 32px 32px 48px; }  /* grows with its content, so the composer comes after it */
+.body.frame { padding: 0; display: grid; }
+.body iframe { width: 100%; height: 100%; min-height: 70vh; border: 0; background: var(--base); }
+.empty { display: grid; place-content: center; text-align: center; gap: 6px; height: 100%; color: var(--overlay1); }
+.empty b { color: var(--text); font-size: 16px; }
+.note { color: var(--overlay1); }
+.note.bad { color: var(--red); }
+.spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--surface1); border-top-color: var(--lavender); animation: spin 0.8s linear infinite; display: inline-block; margin-right: 8px; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* The decision. Steps down in size and brightness from the question. */
+.summary { display: grid; gap: 40px; max-width: 1280px; align-items: start; }
+.summary.has-side { grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); }
+.focus { display: grid; gap: 16px; max-width: 760px; min-width: 0; }
+.kind { display: flex; gap: 10px; font-size: 11px; text-transform: lowercase; }
+.k { color: var(--on-accent); background: var(--yellow); padding: 0 6px; border-radius: 3px; font-weight: 700; }
+.k.question, .k.review { background: var(--blue); }
+.focus h1 { font: 700 21px/1.35 var(--mono); color: var(--text); letter-spacing: -0.01em; text-wrap: pretty; }
+.focus h1 a { color: inherit; text-decoration: underline; text-decoration-color: var(--surface2); text-underline-offset: 3px; }
+.situation { font-size: 13.5px; line-height: 1.65; color: var(--subtext0); max-width: 70ch; }
+.missing { display: flex; gap: 10px; font-size: 12px; color: var(--subtext0); max-width: 70ch; }
+.missing .bang { color: var(--peach); font-weight: 700; }
+
+/* Options: a numbered picker, no boxes. */
+.menu { list-style: none; padding: 12px 0 0; display: grid; gap: 2px; margin-top: 8px; border-top: 1px solid var(--surface0); }
+.opt { width: 100%; display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; row-gap: 2px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; padding: 9px 12px 9px 10px; cursor: pointer; }
+.opt:hover, .opt:focus-visible { background: var(--surface0); border-left-color: var(--lavender); outline: none; }
+.opt.rec { border-left-color: var(--green); }
+.opt .key { grid-row: span 3; color: var(--overlay1); font-weight: 700; }
+.opt.rec .key { color: var(--green); }
+.opt .label { font-size: 14px; font-weight: 700; color: var(--text); display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.opt .tag { font-size: 11px; font-weight: 400; color: var(--green); }
+.opt .tag::before { content: "★ "; }
+.opt .effect { font-size: 12.5px; line-height: 1.55; color: var(--subtext0); }
+.opt .sends { font-size: 11.5px; color: var(--overlay1); max-height: 0; overflow: hidden; opacity: 0; transition: opacity 120ms; }
+.opt:hover .sends, .opt:focus-visible .sends { max-height: 4em; opacity: 1; }
+.opt:disabled { opacity: 0.4; cursor: default; }
+.why { font-size: 12px; line-height: 1.6; color: var(--subtext0); padding-left: 12px; max-width: 70ch; }
+
+.reply { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; padding: 8px 10px; background: var(--mantle); border: 1px solid var(--surface0); border-radius: 4px; }
+.reply:focus-within { border-color: var(--lavender); }
+.reply .prompt { color: var(--green); font-weight: 700; line-height: 22px; }
+.reply textarea { flex: 1; font: inherit; font-size: 13px; line-height: 22px; color: var(--text); background: none; border: 0; outline: none; resize: none; min-height: 22px; max-height: 200px; padding: 0; }
+.reply textarea::placeholder { color: var(--overlay0); }
+
+/* Context column: small and dim, there when you need it. */
+.context { display: grid; gap: 24px; font-size: 11.5px; line-height: 1.6; color: var(--overlay1); position: sticky; top: 72px; padding-left: 20px; border-left: 1px solid var(--surface0); }
+.context h3 { font: inherit; font-size: 11px; color: var(--subtext0); margin-bottom: 8px; }
+.context h3::before { content: "── "; color: var(--surface2); }
+.context ul { list-style: none; padding: 0; display: grid; gap: 8px; }
+.context li { position: relative; padding-left: 12px; }
+.context li::before { content: "·"; position: absolute; left: 2px; color: var(--overlay0); }
+.context dl { display: grid; gap: 8px; }
+.context dt { color: var(--subtext1); font-weight: 700; }
+.context dd { color: var(--overlay1); }
+.context a { color: var(--sapphire); }
+
+/* Under an explainer: options as one row. */
+.answer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 20px; background: var(--mantle); border-top: 1px solid var(--surface0); }
+.chip { font: inherit; font-size: 12px; color: var(--text); background: var(--surface0); border: 0; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+.chip:hover { background: var(--surface1); }
+.chip.rec { box-shadow: inset 0 0 0 1px var(--green); }
+.chip .key { color: var(--overlay1); margin-right: 6px; font-weight: 700; }
+.answer .reply { flex: 1 1 320px; margin: 0; padding: 4px 8px; }
+
+.confirm { font: 13px/1.55 var(--mono); color: var(--text); background: var(--mantle); border: 1px solid var(--surface1); border-radius: 6px; padding: 18px; width: min(560px, 92vw); }
+.confirm::backdrop { background: rgb(17 17 27 / 0.6); }
+.confirm-to { font-weight: 700; margin-bottom: 10px; }
+.confirm-text { font: inherit; white-space: pre-wrap; color: var(--subtext1); background: var(--base); border-left: 2px solid var(--green); padding: 10px 12px; max-height: 300px; overflow: auto; margin: 0 0 14px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); font: 12px var(--mono); background: var(--surface0); color: var(--text); border-left: 2px solid var(--green); padding: 6px 12px; border-radius: 4px; z-index: 10; }
+.toast.bad { border-left-color: var(--red); }
+
+@media (max-width: 1100px) { .summary.has-side { grid-template-columns: 1fr; } .context { position: static; padding-left: 0; border-left: 0; border-top: 1px solid var(--surface0); padding-top: 20px; } }
+@media (max-width: 820px) {
+  body.app { grid-template-columns: 1fr; grid-template-rows: 38vh 1fr; height: auto; min-height: 100vh; overflow: auto; }
+  .side { border-right: 0; border-bottom: 1px solid var(--surface0); }
+  .bar { flex-wrap: wrap; height: auto; padding: 8px 14px; }
+  .body { padding: 20px 14px 40px; }
+}
+.status { font-size: 12px; color: var(--mauve); }
+.status.paused { color: var(--peach); }
+.glyph.next { color: var(--mauve); font-weight: 700; }
+.k.next_step { background: var(--mauve); }
+.opt.sug .label { color: var(--mauve); }
+.opt.sug .label::before { content: "› "; }
+.opt.sug .effect { color: var(--overlay1); font-size: 11.5px; }
+.chip.sug::before { content: "› "; }
+.chip.sug { color: var(--mauve); }
+.slot { display: contents; }
+
+/* ── Decision view ──────────────────────────────────────────────────────────
+   One column. Situation (small), then each decision as a self-contained block: its question
+   is the focal point; context and facts sit right under it; options; then reference. */
+.decide { display: grid; gap: 28px; max-width: 820px; margin: 0 auto; padding-bottom: 24px; }
+.lead { display: grid; gap: 10px; }
+.lead .situation { font-size: 13.5px; line-height: 1.65; color: var(--subtext0); }
+.lead .missing { font-size: 12px; }
+.lead h1.plain { font: 700 17px/1.4 var(--mono); }
+
+.dec-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--surface0); font-size: 12px; color: var(--subtext1); }
+
+.dec { display: grid; gap: 10px; padding-left: 16px; border-left: 2px solid var(--surface0); }
+.dec.current { border-left-color: var(--yellow); }
+.dec.done { border-left-color: var(--green); }
+.dec-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; font-size: 11.5px; }
+.dec-top .num { color: var(--overlay1); }
+.dec-top .title { color: var(--yellow); font-weight: 700; text-transform: lowercase; }
+.dec.done .dec-top .title { color: var(--green); }
+.dec-top .chosen { color: var(--green); }
+.dec .question { font: 700 18px/1.4 var(--mono); color: var(--text); text-wrap: pretty; }
+.dec .question a { color: inherit; text-decoration: underline; text-decoration-color: var(--surface2); text-underline-offset: 3px; }
+.dec-context { font-size: 13.5px; line-height: 1.65; color: var(--subtext1); max-width: 76ch; }
+.dec .facts { list-style: none; padding: 0; display: grid; gap: 4px; font-size: 12.5px; line-height: 1.55; color: var(--subtext0); }
+.dec .facts li { position: relative; padding-left: 14px; }
+.dec .facts li::before { content: "•"; position: absolute; left: 2px; color: var(--overlay0); }
+.dec .menu { margin: 4px 0 0; padding: 0; border: 0; gap: 2px; }
+.dec .opt { padding: 8px 10px; }
+.dec .opt .label { font-size: 13.5px; }
+.dec .opt .effect { font-size: 12.5px; }
+.dec.done:not(:hover) .opt:not(.picked) { opacity: 0.55; }
+.opt.picked { background: var(--surface0); border-left-color: var(--green); }
+.opt.picked .key { color: var(--green); }
+.dec .why { font-size: 12px; padding-left: 10px; }
+
+/* Reference: dim, at the end. */
+.reference { display: grid; gap: 18px; padding-top: 18px; border-top: 1px solid var(--surface0); font-size: 12px; line-height: 1.6; color: var(--overlay1); }
+.reference h3 { font: inherit; font-size: 11px; color: var(--subtext0); margin-bottom: 6px; }
+.reference h3::before { content: "── "; color: var(--surface2); }
+.reference ul { list-style: none; padding: 0; display: grid; gap: 6px; }
+.reference li { position: relative; padding-left: 12px; }
+.reference li::before { content: "·"; position: absolute; left: 2px; color: var(--overlay0); }
+.reference dl { display: grid; gap: 6px; }
+.reference dt { color: var(--subtext1); font-weight: 700; }
+.reference dd { margin: -4px 0 0; }
+.reference a { color: var(--sapphire); }
+
+/* Message tab: the session's message as written. */
+.said { max-width: 860px; margin: 0 auto; }
+.md { font-size: 13.5px; line-height: 1.7; color: var(--subtext1); }
+.md > * + * { margin-top: 12px; }
+.md ul, .md ol { padding-left: 20px; display: grid; gap: 4px; }
+.md li::marker { color: var(--overlay0); }
+.md strong { color: var(--text); font-weight: 700; }
+.md code { font: inherit; color: var(--lavender); }
+.md pre { font-size: 12.5px; background: var(--mantle); border: 1px solid var(--surface0); border-radius: 4px; padding: 10px 12px; overflow-x: auto; }
+.md pre code { color: var(--subtext1); }
+.md h1, .md h2, .md h3, .md h4 { font: 700 13.5px/1.5 var(--mono); color: var(--text); }
+.md h1::before, .md h2::before, .md h3::before { content: "## "; color: var(--overlay0); font-weight: 400; }
+.md table { border-collapse: collapse; font-size: 12.5px; }
+.md th, .md td { border: 1px solid var(--surface0); padding: 4px 10px; text-align: left; vertical-align: top; }
+.md th { color: var(--subtext0); }
+.md blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--surface1); color: var(--subtext0); }
+.md a { color: var(--blue); }
+.md .asked { background: color-mix(in srgb, var(--yellow) 12%, transparent); box-shadow: inset 2px 0 0 0 var(--yellow); padding-left: 8px; color: var(--text); }
+
+/* Composer: the one place you answer, always in view. */
+.composer { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 10px; align-items: flex-end; padding: 10px 24px; background: var(--mantle); border-top: 1px solid var(--surface0); }
+.composer .progress { font-size: 12px; color: var(--yellow); line-height: 28px; flex: none; }
+.composer .progress.all { color: var(--green); }
+.composer .prompt { color: var(--green); font-weight: 700; line-height: 28px; }
+.composer textarea { flex: 1; font: inherit; font-size: 13px; line-height: 20px; color: var(--text); background: var(--base); border: 1px solid var(--surface0); border-radius: 4px; outline: none; resize: none; min-height: 30px; max-height: 200px; padding: 4px 10px; }
+.composer textarea:focus { border-color: var(--lavender); }
+.composer .btn { line-height: 22px; }

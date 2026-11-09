@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explainer Kit</title>
+<link rel="stylesheet" href="/kit/explainer.css">
+<script type="module" src="/kit/explainer.js"></script>
+<style>
+  .kit-demo { display: grid; gap: 12px; }
+  .kit-demo > details { font-size: 0.85rem; }
+  .kit-demo > details summary { cursor: pointer; color: var(--ink-3); font-family: var(--mono); }
+  .kit-demo > details pre { margin-top: 8px; white-space: pre; }
+  .kit-name { font: 500 12px var(--mono); color: var(--ink-3); }
+</style>
+</head>
+<body>
+<main class="x-page">
+
+<header class="x-masthead">
+  <span class="x-eyebrow">Reference · every component, with its markup</span>
+  <h1>Explainer kit</h1>
+  <p class="x-lede">Explainers are one HTML file that links <code>/kit/explainer.css</code> and <code>/kit/explainer.js</code> and uses the components below. Diagrams are Mermaid, laid out with ELK and drawn in the page's colors, in light and dark. Open "markup" under any component to copy it.</p>
+  <div class="x-meta"><span><b>Start one</b> decisions explainer new "Title"</span><span><b>Check it</b> decisions explainer check &lt;file&gt;</span></div>
+</header>
+
+<section class="kit-demo" data-name="Masthead">
+  <span class="kit-name">.x-masthead</span>
+  <header class="x-masthead">
+    <span class="x-eyebrow">RFC · PR #6 · draft of 3 Nov</span>
+    <h1>Sessions that message each other</h1>
+    <p class="x-lede">One sentence on what this is and why it matters, in plain words.</p>
+    <div class="x-meta"><span><b>Repo</b> MeetQuinn/lunapark</span><span><b>Status</b> in review</span><span><b>Updated</b> 9 Nov 2026</span></div>
+  </header>
+</section>
+
+<section class="kit-demo" data-name="In short">
+  <span class="kit-name">.x-summary</span>
+  <div class="x-summary">
+    <h2>In short</h2>
+    <ul>
+      <li><b>One entry point.</b> Every event reaches one workflow.</li>
+      <li><b>One decision.</b> A plan job decides what runs.</li>
+      <li><b>Measured:</b> 40% less runner time on 1,000 past runs.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Stats">
+  <span class="kit-name">.x-stats › .x-stat (.is-bad, .is-warn, .is-good)</span>
+  <div class="x-stats">
+    <div class="x-stat"><b>11</b><span>renderer PRs in 5 days, every one a fix</span></div>
+    <div class="x-stat is-bad"><b>14</b><span>timers that interact</span></div>
+    <div class="x-stat is-warn"><b>97</b><span>fields of saved state</span></div>
+    <div class="x-stat is-good"><b>40%</b><span>less runner time</span></div>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Section heading">
+  <span class="kit-name">.x-head</span>
+  <div class="x-head">
+    <span class="x-eyebrow">The pattern</span>
+    <h2>Every fix knocked over the next one</h2>
+    <p>One or two sentences that say what the section shows.</p>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Cards">
+  <span class="kit-name">.x-cards › .x-card (.is-accent, .is-bad, .is-warn, .is-good)</span>
+  <div class="x-cards">
+    <div class="x-card is-accent"><span class="x-icon">◎</span><h3>Meaning is decided after it's shown</h3><p>The structural cause. Highlight the one card that matters most.</p></div>
+    <div class="x-card"><span class="x-icon">?</span><h3>The rules aren't written down</h3><p>Found in prod one at a time.</p></div>
+    <div class="x-card"><span class="x-icon">✓</span><h3>The tests trust a fake</h3><p>The mock accepts everything.</p></div>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Problems">
+  <span class="kit-name">ol.x-problems › li.x-problem</span>
+  <ol class="x-problems">
+    <li class="x-problem"><span class="x-tag">P1</span><h3>Every rule is copied into every workflow</h3><p>The draft rule exists as 28 separate conditions across 13 files.</p><div class="x-evidence"><b>Seen:</b> <code>3d-kit-check.yaml</code> landed with its own copy.</div></li>
+    <li class="x-problem"><span class="x-tag">P2</span><h3>Skipped counts as passing</h3><p>GitHub treats a skipped job as success.</p><div class="x-evidence"><b>Seen:</b> on an unlabelled draft, two required checks pass without running.</div></li>
+  </ol>
+</section>
+
+<section class="kit-demo" data-name="Flowchart">
+  <span class="kit-name">figure.x-figure › pre.mermaid (flowchart; classes accent, good, bad, warn, info, muted, solid)</span>
+  <figure class="x-figure">
+<pre class="mermaid">
+flowchart LR
+  ev([PR event]) --> plan[plan job<br/><small>reads live PR + graph</small>]:::accent
+  plan -->|ci: true| lp[Luna Park tests]:::good
+  plan -->|qore changed| q[Qore deploy]:::good
+  plan -.->|not affected| other[other services]:::muted
+  lp --> res{{result}}
+  q --> res
+  res --> status[(ci/result)]:::solid
+</pre>
+    <figcaption><b>With the router.</b> Say what to notice. Captions carry the point; the diagram carries the shape.</figcaption>
+  </figure>
+</section>
+
+<section class="kit-demo" data-name="Flowchart with groups">
+  <span class="kit-name">flowchart with subgraph lanes</span>
+  <figure class="x-figure">
+<pre class="mermaid">
+flowchart LR
+  ev([agent events]) --> r
+  subgraph core [Pure core: no network, no timers]
+    r[1 · reducer]:::accent --> c[2 · reconciler]:::accent
+  end
+  c --> fx[3 · effect runner]
+  fx --> teams[Microsoft Teams]:::info
+</pre>
+    <figcaption>Use <code>subgraph</code> for a boundary such as a service or a pure core.</figcaption>
+  </figure>
+</section>
+
+<section class="kit-demo" data-name="Sequence">
+  <span class="kit-name">sequenceDiagram</span>
+  <figure class="x-figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant A as Session A
+  participant Q as Qore core
+  participant B as Session B
+  A->>Q: a2a_send(work)
+  Q->>B: deliver as a turn
+  B-->>Q: question
+  Q-->>A: wake with the question
+  A->>Q: answer
+  B->>Q: a2a_reply(result)
+  Q-->>A: closed: replied
+</pre>
+    <figcaption>Who talks to whom, in order.</figcaption>
+  </figure>
+</section>
+
+<section class="kit-demo" data-name="State machine">
+  <span class="kit-name">stateDiagram-v2</span>
+  <figure class="x-figure">
+<pre class="mermaid">
+stateDiagram-v2
+  direction LR
+  [*] --> pending
+  pending --> statusLine: a tool call follows
+  pending --> leadIn: a card follows
+  pending --> answer: the run ends
+  answer --> [*]
+</pre>
+    <figcaption>Lifecycles: what states exist and what moves between them.</figcaption>
+  </figure>
+</section>
+
+<section class="kit-demo" data-name="Other diagram types">
+  <span class="kit-name">Also available: timeline, gantt, pie, quadrantChart, xychart-beta, erDiagram, classDiagram, mindmap, architecture-beta, block-beta</span>
+  <figure class="x-figure">
+<pre class="mermaid">
+quadrantChart
+  title Options by effort and risk
+  x-axis Low effort --> High effort
+  y-axis Low risk --> High risk
+  quadrant-1 Avoid
+  quadrant-2 Careful
+  quadrant-3 Do now
+  quadrant-4 Plan it
+  Router: [0.35, 0.2]
+  Per-PR database: [0.7, 0.55]
+  Merge queue: [0.25, 0.6]
+</pre>
+  </figure>
+</section>
+
+<section class="kit-demo" data-name="Compare">
+  <span class="kit-name">.x-compare › div (.is-before, .is-after)</span>
+  <div class="x-compare">
+    <div class="is-before"><h3>Today <span class="x-chip bad">everything at once</span></h3><ul><li>13 workflows decide on their own</li><li>Skipped counts as passing</li></ul></div>
+    <div class="is-after"><h3>Proposed <span class="x-chip good">one decision</span></h3><ul><li>One plan job decides</li><li>One required result</li></ul></div>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Table">
+  <span class="kit-name">.x-table › table, with .x-chip (good, bad, warn, info, accent)</span>
+  <div class="x-table">
+    <table>
+      <thead><tr><th>Event</th><th>Today</th><th>Proposed</th><th class="num">Runs</th></tr></thead>
+      <tbody>
+        <tr><td>Push to a ready PR</td><td><span class="x-chip warn">13 decide</span></td><td><span class="x-chip good">plan → affected</span></td><td class="num">823</td></tr>
+        <tr><td>Push to a draft</td><td>Checks show passed</td><td><span class="x-chip">plan says no</span></td><td class="num">177</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Steps">
+  <span class="kit-name">ol.x-steps › li (.is-done)</span>
+  <ol class="x-steps">
+    <li class="is-done"><b>deploy-draft label (#10507)</b><span>Merged.</span></li>
+    <li><b>Complete the dependency graph</b><span>Every cross-package read declared.</span></li>
+    <li><b>The router</b><span>One workflow, one plan, one result.</span></li>
+  </ol>
+</section>
+
+<section class="kit-demo" data-name="Phases">
+  <span class="kit-name">.x-phases › article.x-phase</span>
+  <div class="x-phases">
+    <article class="x-phase"><div class="x-phase-head"><span>Phase 0</span><span class="x-chip">Effort M</span></div><h3>Groundwork</h3><p>Idempotent send, and a finished entry.</p><p class="x-gate">Retries queue once.</p></article>
+    <article class="x-phase"><div class="x-phase-head"><span>Phase 1</span><span class="x-chip">Effort L</span></div><h3>Send, reply, close</h3><p>The table, runs as the person.</p><p class="x-gate">One session changes 15 test courses.</p></article>
+    <article class="x-phase"><div class="x-phase-head"><span>Phase 2</span><span class="x-chip">Effort M</span></div><h3>Questions</h3><p>A recipient's question wakes the sender.</p><p class="x-gate">Ask, answer, close once.</p></article>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Timeline">
+  <span class="kit-name">ol.x-timeline › li (.is-bad)</span>
+  <ol class="x-timeline">
+    <li><time>26 Oct</time><b>#10614</b><span>Working notes left in the answer</span></li>
+    <li class="is-bad"><time>28 Oct</time><b>#10724</b><span>Final with a file refused, reply lost</span></li>
+    <li><time>30 Oct</time><b>#10791</b><span>"This response was stopped"</span></li>
+  </ol>
+</section>
+
+<section class="kit-demo" data-name="Callouts">
+  <span class="kit-name">.x-callout (.warn, .bad, .good)</span>
+  <div class="x-callout"><b>Note</b><span>Neutral context the reader needs.</span></div>
+  <div class="x-callout warn"><b>Risk</b><span>Once ci/result is required, a flaky test blocks the merge.</span></div>
+</section>
+
+<section class="kit-demo" data-name="Decision">
+  <span class="kit-name">.x-decision (.has-figure) › ul.x-options › li.x-option (.is-pick)</span>
+  <div class="x-decisions">
+    <article class="x-decision has-figure">
+      <figure class="x-figure">
+<pre class="mermaid">
+flowchart TB
+  nova[Nova is stopped]:::bad -->|stop| s1[Specialist<br/><small>only Nova's input</small>]:::bad
+  nova -.-x|keep| s2[Specialist<br/><small>a person typed</small>]:::muted
+</pre>
+      </figure>
+      <div class="x-decision-body">
+        <span class="x-dnum">Decision 1</span>
+        <h3>Build delegation on this core?</h3>
+        <ul class="x-options">
+          <li class="x-option is-pick"><div class="x-option-title">Yes, with cascading stop in the core <span class="x-rec">Recommended</span></div><p>Stops only turns whose inputs all came from the sender.</p><div class="x-proscons"><div class="pro"><ul><li>One implementation, tested once</li><li>Every agent gets it</li></ul></div><div class="con"><ul><li>The core grows a little</li></ul></div></div></li>
+          <li class="x-option"><div class="x-option-title">Yes, with cascading stop in Nova's layer</div><p>Keeps the core smaller, but Nova may get no turn after it's stopped.</p></li>
+          <li class="x-option"><div class="x-option-title">No: build its own delegation</div><p>Two ways to start sessions, with their own auth.</p></li>
+        </ul>
+        <p class="x-dnote">Why this is a decision now, and who's waiting on it.</p>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="kit-demo" data-name="Code">
+  <span class="kit-name">pre › code</span>
+  <pre><code>reconcile(desired, observed, now, rules) → actions</code></pre>
+</section>
+
+<footer class="x-sources kit-demo" data-name="Sources">
+  <div>Sources: say where every number came from and when. <code>gh pr list</code>, 9 Nov 2026.</div>
+</footer>
+
+</main>
+<script>
+  // Show each demo's markup, taken from the page itself, so this page is the one reference.
+  for (const demo of document.querySelectorAll(".kit-demo")) {
+    const clone = demo.cloneNode(true);
+    clone.querySelectorAll(".kit-name, details").forEach((n) => n.remove());
+    clone.querySelectorAll("pre.mermaid").forEach((p) => { p.textContent = p.dataset.source ?? p.textContent; p.removeAttribute("data-source"); p.removeAttribute("data-rendered"); });
+    const html = clone.innerHTML.replace(/^\n+|\s+$/g, "");
+    const d = document.createElement("details");
+    d.innerHTML = "<summary>markup</summary><pre><code></code></pre>";
+    d.querySelector("code").textContent = html;
+    d.addEventListener("toggle", () => {
+      // Re-read after Mermaid has stashed the source, so the copy shows Mermaid text, not SVG.
+      const c = demo.cloneNode(true);
+      c.querySelectorAll(".kit-name, details").forEach((n) => n.remove());
+      c.querySelectorAll("pre.mermaid").forEach((p) => { p.textContent = p.dataset.source ?? ""; p.removeAttribute("data-source"); p.removeAttribute("data-rendered"); });
+      d.querySelector("code").textContent = c.innerHTML.replace(/^\n+|\s+$/g, "");
+    }, { once: true });
+    demo.append(d);
+  }
+</script>
+</body>
+</html>

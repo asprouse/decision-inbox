@@ -1,0 +1,576 @@
+// Decision inbox: lists what herdr's Claude sessions are waiting on, shows each decision
+// (the session's own explainer when it has written one), and sends your answer back.
+import { marked } from "/vendor/marked/marked.esm.js";
+import DOMPurify from "/vendor/dompurify/purify.es.mjs";
+
+const TOKEN = document.querySelector('meta[name="decisions-token"]').content;
+const POLL_MS = 4000;
+
+// picks: the option chosen per ask, per session. drafts: the reply being written, per session.
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, drafts: {} };
+const $ = (s) => document.querySelector(s);
+
+// Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "x-decisions-token": TOKEN, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function toast(msg, bad = false) {
+  const t = h("div", { class: `toast${bad ? " bad" : ""}` }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+function ago(iso) {
+  if (!iso) return "";
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+}
+
+// Your move: a decision waiting on you, or the next step that moves the session forward.
+const isOpen = (i) => i.inbox === "open" || i.inbox === "error" || i.inbox === "next";
+// Being explained: the session is working on your request, and the decision is still waiting on you.
+const isExplaining = (i) => Boolean(i.explainRequested && !i.explainer);
+const groups = (items) => [
+  ["Waiting on you", items.filter((i) => i.inbox === "open" || i.inbox === "error")],
+  ["Next step", items.filter((i) => i.inbox === "next")],
+  ["Being explained", items.filter((i) => i.inbox === "working" && i.explainRequested)],
+  ["Working", items.filter((i) => i.inbox === "working" && !i.explainRequested)],
+  ["Reading", items.filter((i) => i.inbox === "pending")],
+  ["Nothing to decide", items.filter((i) => i.inbox === "quiet")],
+  ["Snoozed or dismissed", items.filter((i) => i.inbox === "snoozed" || i.inbox === "dismissed")],
+];
+
+function dotClass(i) {
+  if (i.inbox === "next") return "next";
+  if (i.inbox === "working") return "working";
+  if (i.inbox !== "open") return "quiet";
+  if (i.status === "blocked") return "blocked";
+  return i.decision?.urgency || "normal";
+}
+
+function selected() {
+  return st.data?.items.find((i) => i.sessionId === st.sel) ?? null;
+}
+
+function ordered() {
+  return groups(st.data?.items ?? []).flatMap(([, xs]) => xs);
+}
+
+function select(sessionId) {
+  if (st.sel !== sessionId) st.tab = "decide";
+  st.sel = sessionId;
+  history.replaceState(null, "", sessionId ? `#s=${sessionId}` : "#");
+  render();
+}
+
+const GLYPH = { high: "●", normal: "●", low: "●", blocked: "■", working: "◐", quiet: "○", next: "›" };
+
+function renderList() {
+  const list = $("#list");
+  list.replaceChildren();
+  for (const [name, xs] of groups(st.data.items)) {
+    if (!xs.length) continue;
+    list.append(h("div", { class: "group" }, name.toLowerCase(), h("span", { class: "n" }, xs.length)));
+    for (const i of xs) {
+      const line = isOpen(i) && i.decision ? i.decision.headline : i.title;
+      const where = `${i.repoName || i.repo}${i.worktree ? ` ⎇ ${i.worktree}` : i.branch && i.branch !== "main" ? ` ⎇ ${i.branch}` : ""}`;
+      list.append(
+        h(
+          "a",
+          { class: `row${i.sessionId === st.sel ? " sel" : ""}`, href: `#s=${i.sessionId}`, title: `${line}\n${where} · ${i.title}`, onclick: (e) => (e.preventDefault(), select(i.sessionId)) },
+          h("span", { class: `glyph ${dotClass(i)}` }, GLYPH[dotClass(i)] ?? "○"),
+          h("span", { class: "head" }, line),
+          h("span", { class: "age" }, ago(i.waitingSince)),
+          h("span", { class: "sub" }, where, i.explainer ? h("span", { class: "xi" }, " ◆") : null),
+        ),
+      );
+    }
+  }
+  const open = st.data.items.filter(isOpen).length;
+  $("#count").textContent = open ? `${open} to move` : "inbox zero";
+  $("#count").className = `count ${open ? "warn" : "good"}`;
+  $("#status").textContent = st.data.error ? `herdr: ${st.data.error}` : st.data.scanning ? "scanning…" : st.data.scannedAt ? (Date.now() - Date.parse(st.data.scannedAt) < 60000 ? "scanned just now" : `scanned ${ago(st.data.scannedAt)} ago`) : "starting…";
+}
+
+// Turns PR and ticket references into links: full URLs, owner/repo#123, #123 (in the
+// session's own GitHub repo) and Linear ids like QUI-123.
+const LINK = /(https?:\/\/[^\s)"'<>]+)|\b([\w.-]+\/[\w.-]+)#(\d+)\b|(?<![\w/])#(\d{2,6})\b|\b(QUI-\d+)\b/g;
+function linkify(text, i) {
+  const out = [];
+  let last = 0;
+  for (const m of String(text ?? "").matchAll(LINK)) {
+    const [all, url, repo, repoNum, num, ticket] = m;
+    const href = url ?? (repo ? `https://github.com/${repo}/pull/${repoNum}` : num ? (i.github ? `https://github.com/${i.github}/pull/${num}` : null) : `https://linear.app/meetquinn/issue/${ticket}`);
+    if (!href) continue;
+    out.push(text.slice(last, m.index), h("a", { href, target: "_blank", rel: "noopener" }, all));
+    last = m.index + all.length;
+  }
+  out.push(String(text ?? "").slice(last));
+  return out;
+}
+
+// The brief, in the current shape: a situation and a list of self-contained decisions. Older
+// briefs (asks, or a single question with options) are read into the same shape.
+function briefOf(d) {
+  if (!d) return null;
+  const fromAsk = (a) => ({
+    title: "",
+    question: a.question,
+    context: "",
+    facts: [],
+    options: (a.options ?? []).map((o) => ({ label: o.label, consequence: o.consequence ?? o.effect ?? "", reply: o.reply })),
+    recommended: a.recommended ?? a.recommended_option ?? 0,
+    reason: a.reason ?? a.recommendation ?? "",
+    quote: a.quote ?? "",
+  });
+  const decisions = Array.isArray(d.decisions)
+    ? d.decisions
+    : Array.isArray(d.asks)
+      ? d.asks.map(fromAsk)
+      : d.options
+        ? [fromAsk({ question: d.question || d.headline, options: d.options, recommended_option: d.recommended_option, recommendation: d.recommendation })]
+        : [];
+  return {
+    kind: d.kind,
+    source: d.source,
+    headline: d.headline,
+    situation: d.situation ?? d.context ?? "",
+    decisions: decisions.filter((x) => x?.options?.length),
+    background: Array.isArray(d.background) ? d.background : [],
+    missing: d.missing ?? "",
+    terms: Array.isArray(d.terms) ? d.terms : [],
+  };
+}
+const busy = (i) => i.status === "working";
+const deciding = (i) => (isOpen(i) || isExplaining(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
+
+// Picks: the option chosen per decision. The reply is built from them, one line per decision.
+function picksOf(i) {
+  return (st.picks[i.sessionId] ??= {});
+}
+function compose(i) {
+  const b = briefOf(i.decision);
+  const picks = picksOf(i);
+  const lines = b.decisions.flatMap((d, n) => (picks[n] === undefined ? [] : [{ d, o: d.options[picks[n]] }]));
+  if (!lines.length) return "";
+  if (b.decisions.length === 1) return lines[0].o.reply;
+  return lines.map(({ d, o }) => `${d.title ? `${d.title}: ` : ""}${o.reply}`).join("\n");
+}
+function pick(i, n, k) {
+  const picks = picksOf(i);
+  picks[n] = picks[n] === k ? undefined : k;
+  st.drafts[i.sessionId] = compose(i);
+  render();
+}
+function acceptRecommended(i) {
+  const picks = picksOf(i);
+  briefOf(i.decision).decisions.forEach((d, n) => {
+    if (picks[n] === undefined && d.recommended > 0) picks[n] = d.recommended - 1;
+  });
+  st.drafts[i.sessionId] = compose(i);
+  render();
+}
+// The decision to answer next: the first one without a pick. Number keys answer it.
+function nextUndecided(i) {
+  const picks = picksOf(i);
+  return briefOf(i.decision).decisions.findIndex((_, n) => picks[n] === undefined);
+}
+
+// One decision, self-contained: question, what it's about, what bears on it, the options.
+function decisionBlock(i, d, n, total) {
+  const picks = picksOf(i);
+  const current = n === nextUndecided(i);
+  return h(
+    "section",
+    { class: `dec${picks[n] !== undefined ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, d.title) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}`) : null),
+    h("h2", { class: "question" }, linkify(d.question, i)),
+    d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
+    d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
+    h(
+      "ol",
+      { class: "menu" },
+      d.options.map((o, k) =>
+        h(
+          "li",
+          {},
+          h(
+            "button",
+            { type: "button", class: `opt${d.recommended === k + 1 ? " rec" : ""}${picks[n] === k ? " picked" : ""}`, disabled: i.status === "blocked", title: `sends: ${o.reply}`, onclick: () => pick(i, n, k) },
+            h("span", { class: "key" }, current ? k + 1 : picks[n] === k ? "✓" : "·"),
+            h("span", { class: "label" }, o.label, d.recommended === k + 1 ? h("span", { class: "tag" }, "recommended") : null),
+            o.consequence ? h("span", { class: "effect" }, linkify(o.consequence, i)) : null,
+          ),
+        ),
+      ),
+    ),
+    d.reason ? h("p", { class: "why" }, h("span", { class: "dim" }, "why "), linkify(d.reason, i)) : null,
+  );
+}
+
+// The decide tab: the situation, then the decisions, then reference material.
+function decideView(i) {
+  const d = i.decision;
+  if (i.inbox === "pending") return h("p", { class: "note" }, h("span", { class: "spinner" }), "reading this session…");
+  if (i.inbox === "error") return h("p", { class: "note bad" }, `couldn't read this session: ${i.error}`);
+  if (!d) return h("div", { class: "lead" }, h("h1", { class: "plain" }, i.title), h("p", { class: "note" }, i.inbox === "working" ? "working, nothing to decide yet" : "nothing to decide"));
+  const b = briefOf(d);
+  const total = b.decisions.length;
+  const picks = picksOf(i);
+  const decided = b.decisions.filter((_, n) => picks[n] !== undefined).length;
+  const hasRecs = b.decisions.some((x, n) => x.recommended > 0 && picks[n] === undefined);
+  return h(
+    "div",
+    { class: "decide" },
+    h(
+      "header",
+      { class: "lead" },
+      h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), h("span", { class: "dim", title: b.source === "session" ? "The session filed this brief itself" : "Summarized from the session's transcript" }, b.source === "session" ? "brief from the session" : "summarized from the transcript")),
+      ...statusLines(i),
+      b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
+      b.missing ? h("p", { class: "missing" }, h("span", { class: "bang" }, "!"), h("span", {}, linkify(b.missing, i))) : null,
+    ),
+    deciding(i) && total
+      ? [
+          total > 1 ? h("div", { class: "dec-bar" }, h("span", {}, `${total} decisions`, h("span", { class: "dim" }, ` · ${decided} answered`)), hasRecs ? h("button", { class: "btn", type: "button", onclick: () => acceptRecommended(i), title: "Pick the recommended option for every decision you haven't answered (a)" }, "use all recommendations") : null) : null,
+          b.decisions.map((x, n) => decisionBlock(i, x, n, total)),
+        ]
+      : null,
+    referenceBlock(i, b),
+  );
+}
+
+// Reference, below the decisions: what helps but isn't about one decision.
+function referenceBlock(i, b) {
+  const parts = [
+    b.background.length ? h("section", {}, h("h3", {}, "background"), h("ul", {}, b.background.map((x) => h("li", {}, linkify(x, i))))) : null,
+    b.terms.length ? h("section", {}, h("h3", {}, "terms"), h("dl", {}, b.terms.flatMap((t) => [h("dt", {}, linkify(t.term, i)), h("dd", {}, linkify(t.meaning, i))]))) : null,
+    i.message ? h("section", {}, h("h3", {}, "the session's message"), h("a", { href: "#", onclick: (e) => (e.preventDefault(), (st.tab = "message"), render()) }, "read it as written →")) : null,
+  ].filter(Boolean);
+  return parts.length ? h("footer", { class: "reference" }, parts) : null;
+}
+
+// The message tab: the session's last message, as written, with the sentences that ask highlighted.
+function messageView(i) {
+  const box = h("article", { class: "message md" });
+  box.innerHTML = DOMPurify.sanitize(marked.parse(i.message ?? "", { gfm: true, breaks: false }));
+  linkifyDom(box, i);
+  for (const d of briefOf(i.decision)?.decisions ?? []) if (d.quote) highlight(box, d.quote);
+  return h("div", { class: "said" }, box);
+}
+
+// Turns PR and ticket references in rendered text into links, leaving code and existing links alone.
+function linkifyDom(root, i) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest("a, code, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const t of nodes) {
+    const parts = linkify(t.nodeValue, i);
+    if (parts.length > 1) t.replaceWith(...parts);
+  }
+  for (const a of root.querySelectorAll("a")) {
+    a.target = "_blank";
+    a.rel = "noopener";
+  }
+}
+
+// Marks the paragraph or item that contains the quoted sentence (or its opening words).
+function highlight(root, quote) {
+  const needle = quote.replace(/[*_`]/g, "").trim().slice(0, 60);
+  if (needle.length < 8) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  let best = null;
+  while (walker.nextNode()) {
+    const el = walker.currentNode;
+    if (/^(P|LI|H[1-6]|BLOCKQUOTE|TD)$/.test(el.tagName) && el.textContent.includes(needle)) best = el;
+  }
+  best?.classList.add("asked");
+}
+
+// The answer bar, on every tab: progress, the reply built from your picks (editable), send.
+function composer(i) {
+  const b = briefOf(i.decision);
+  const total = b?.decisions.length ?? 0;
+  const decided = Object.values(picksOf(i)).filter((v) => v !== undefined).length;
+  const blocked = i.status === "blocked";
+  const ta = h("textarea", { rows: 1, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵", disabled: blocked });
+  ta.value = st.drafts[i.sessionId] ?? "";
+  const fit = () => {
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+  };
+  ta.addEventListener("input", () => {
+    st.drafts[i.sessionId] = ta.value;
+    fit();
+  });
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) confirmSend(i, { text: ta.value.trim() });
+  });
+  requestAnimationFrame(fit);
+  return h(
+    "footer",
+    { class: "composer" },
+    total > 1 ? h("span", { class: `progress${decided === total ? " all" : ""}` }, `${decided}/${total}`) : null,
+    h("span", { class: "prompt" }, "❯"),
+    ta,
+    h("button", { class: "btn primary", type: "button", disabled: blocked, onclick: () => confirmSend(i, { text: ta.value.trim() }) }, busy(i) ? "queue" : "send"),
+  );
+}
+
+function crumbs(i) {
+  const bits = [];
+  const repoLabel = i.repoName || i.repo;
+  bits.push(i.github ? h("a", { href: `https://github.com/${i.github}`, target: "_blank", rel: "noopener", title: i.github }, repoLabel) : h("span", {}, repoLabel));
+  if (i.worktree) bits.push(h("span", { class: "wt", title: "worktree" }, `⎇ ${i.worktree}`));
+  if (i.branch && i.branch !== i.worktree) bits.push(i.github ? h("a", { class: "br", href: `https://github.com/${i.github}/tree/${i.branch}`, target: "_blank", rel: "noopener", title: "branch" }, i.branch) : h("span", { class: "br", title: "branch" }, i.branch));
+  bits.push(h("span", { class: "dim" }, i.status === "working" ? "working" : `waiting ${ago(i.waitingSince) || "now"}`));
+  bits.push(h("span", { class: "dim", title: `session: ${i.title}` }, i.pane));
+  return h("div", { class: "crumbs" }, bits.flatMap((b, n) => (n ? [h("span", { class: "sep" }, "·"), b] : [b])));
+}
+
+function tabs(i, tab) {
+  const explaining = i.explainRequested && !i.explainer;
+  const tabBtn = (name, label) => h("button", { class: "tab", role: "tab", "aria-selected": String(tab === name), onclick: () => ((st.tab = name), render()) }, label);
+  return h(
+    "div",
+    { class: "tabs", role: "tablist" },
+    tabBtn("decide", "decide"),
+    i.message ? tabBtn("message", "message") : null,
+    i.explainer
+      ? tabBtn("explainer", "explainer")
+      : explaining
+        ? h("span", { class: "tab busy", title: `asked ${ago(i.explainRequested)} ago` }, h("span", { class: "spinner" }), "writing explainer")
+        : isOpen(i)
+          ? h("button", { class: "tab explain", type: "button", title: "Ask the session to write a page with diagrams and the options laid out (e)", onclick: (e) => ((e.currentTarget.disabled = true), explain(i)) }, "+ explain")
+          : null,
+    i.explainer ? h("a", { class: "tab", href: i.explainer.path, target: "_blank", title: "Open the explainer in its own tab" }, "↗") : null,
+  );
+}
+
+function renderMain() {
+  const main = $("#main");
+  const i = selected();
+  if (!i) {
+    const open = st.data.items.filter(isOpen).length;
+    st.slots = null;
+    st.frame = null;
+    main.replaceChildren(h("div", { class: "empty" }, h("b", {}, open ? `${open} sessions to move` : "inbox zero"), h("p", {}, open ? "pick one on the left, or press j" : "nothing is waiting on you")));
+    return;
+  }
+  const tab = st.tab && (st.tab !== "explainer" || i.explainer) && (st.tab !== "message" || i.message) ? st.tab : "decide";
+  const head = h(
+    "header",
+    { class: "bar" },
+    crumbs(i),
+    tabs(i, tab),
+    h(
+      "div",
+      { class: "actions" },
+      h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Switch herdr to this session" }, "open in herdr"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour") }, "snooze"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new") }, "dismiss"),
+    ),
+  );
+  // Three fixed slots, so an update can redraw the bar and the composer around an explainer
+  // without ever taking its frame out of the page: a frame that's removed and put back reloads.
+  const slots = mainSlots(main);
+  const scroll = main.scrollTop;
+  slots.head.replaceChildren(head);
+  if (tab === "explainer") {
+    if (st.frame?.path !== i.explainer.path || slots.body.firstChild !== st.frame.el) {
+      const el = h("iframe", { src: i.explainer.path, title: i.explainer.title });
+      el.addEventListener("load", () => el.contentWindow.postMessage({ theme: currentTheme() }, "*"));
+      st.frame = { path: i.explainer.path, el };
+      slots.body.className = "body frame";
+      slots.body.replaceChildren(el);
+    }
+  } else {
+    st.frame = null;
+    slots.body.className = "body";
+    slots.body.replaceChildren(tab === "message" ? messageView(i) : decideView(i));
+  }
+  slots.foot.replaceChildren(deciding(i) ? composer(i) : "");
+  main.scrollTop = scroll;
+}
+
+function mainSlots(main) {
+  if (!st.slots || st.slots.head.parentNode !== main) {
+    st.slots = { head: h("div", { class: "slot" }), body: h("div", { class: "body" }), foot: h("div", { class: "slot" }) };
+    main.replaceChildren(st.slots.head, st.slots.body, st.slots.foot);
+  }
+  return st.slots;
+}
+
+function statusLines(i) {
+  const open = (e) => (e.preventDefault(), act("focus", i, "opened in herdr"));
+  return [
+    i.status === "blocked" && !i.explainPaused ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
+    i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; what you send waits until the session's turn ends") : null,
+    i.explainPaused && !i.explainer
+      ? h("p", { class: "status paused" }, "! the explainer is paused on a permission prompt in the session · ", h("a", { href: "#", onclick: open }, "open in herdr"))
+      : isExplaining(i)
+        ? h("p", { class: "status" }, h("span", { class: "spinner" }), `writing an explainer · asked ${Date.now() - Date.parse(i.explainRequested) < 60000 ? "just now" : `${ago(i.explainRequested)} ago`} · it opens here when ready`)
+        : null,
+  ].filter(Boolean);
+}
+
+function confirmSend(i, { text }) {
+  if (!text) return toast("Nothing to send", true);
+  const dlg = $("#confirm");
+  const queued = busy(i);
+  dlg.querySelector(".confirm-to").textContent = queued ? `Queue for “${i.title}”? It's still working; this runs when its turn ends.` : `Send to “${i.title}”?`;
+  dlg.querySelector(".confirm-text").textContent = text;
+  dlg.returnValue = "";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "send") return;
+    try {
+      await api("/api/send", { id: i.sessionId, text, queue: queued });
+      toast(queued ? `Queued for ${i.title}` : `Sent to ${i.title}`);
+      delete st.picks[i.sessionId];
+      delete st.drafts[i.sessionId];
+      next(i);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  dlg.showModal();
+}
+
+// After answering, move to the next decision so a run through the inbox is one motion.
+function next(answered) {
+  const open = ordered().filter((x) => isOpen(x) && x.sessionId !== answered.sessionId);
+  select(open[0]?.sessionId ?? null);
+  refresh();
+}
+
+async function explain(i) {
+  try {
+    st.data = await api("/api/explain", { id: i.sessionId });
+    toast(`asked ${i.title} to write an explainer`);
+    render();
+  } catch (e) {
+    toast(e.message, true);
+    render();
+  }
+}
+
+async function act(kind, i, done) {
+  try {
+    await api(`/api/${kind}`, { id: i.sessionId });
+    toast(done);
+    if (kind !== "focus") next(i);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function currentTheme() {
+  const t = document.documentElement.dataset.theme;
+  return t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try {
+    localStorage.setItem("decisions-theme", t);
+  } catch {}
+  $("#theme").textContent = t === "dark" ? "light" : "dark";
+  document.querySelectorAll("iframe").forEach((f) => f.contentWindow?.postMessage({ theme: t }, "*"));
+}
+
+function render() {
+  if (!st.data) return;
+  renderList();
+  renderMain();
+}
+
+let lastJson = "";
+async function refresh() {
+  try {
+    const data = await api("/api/inbox");
+    const j = JSON.stringify(data.items);
+    st.data = data;
+    if (!st.sel || !data.items.some((i) => i.sessionId === st.sel)) {
+      const fromHash = location.hash.match(/s=([\w-]+)/)?.[1];
+      const pick = data.items.find((i) => i.sessionId === fromHash || i.sessionId?.startsWith(fromHash || "\0")) ?? null;
+      st.sel = pick?.sessionId ?? null;
+    }
+    // Re-render the main pane only when something changed, so typing and iframes aren't reset.
+    if (j !== lastJson) {
+      const typing = document.activeElement?.tagName === "TEXTAREA" && document.activeElement.value;
+      lastJson = j;
+      if (typing) renderList();
+      else render();
+    } else renderList();
+  } catch (e) {
+    $("#status").textContent = `server: ${e.message}`;
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("textarea, input, dialog")) return;
+  const xs = ordered();
+  const idx = xs.findIndex((x) => x.sessionId === st.sel);
+  if (e.key === "j" || e.key === "ArrowDown") select(xs[Math.min(xs.length - 1, idx + 1)]?.sessionId ?? st.sel);
+  else if (e.key === "k" || e.key === "ArrowUp") select(xs[Math.max(0, idx - 1)]?.sessionId ?? st.sel);
+  else if (e.key === "g") $("#rescan").click();
+  else if (e.key === "e") {
+    const i = selected();
+    if (i && isOpen(i) && !i.explainer && !i.explainRequested) explain(i);
+  } else if (/^[1-9]$/.test(e.key)) {
+    // Answers the next decision without a pick, then the view moves on to the one after.
+    const i = selected();
+    const n = i && deciding(i) ? nextUndecided(i) : -1;
+    const d = n >= 0 ? briefOf(i.decision).decisions[n] : null;
+    if (d && d.options[Number(e.key) - 1]) {
+      pick(i, n, Number(e.key) - 1);
+      const after = nextUndecided(i);
+      document.getElementById(`dec-${after >= 0 ? after : n}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  } else if (e.key === "a") {
+    const i = selected();
+    if (i && deciding(i)) acceptRecommended(i);
+  } else return;
+  e.preventDefault();
+});
+
+$("#rescan").addEventListener("click", async () => {
+  $("#status").textContent = "scanning…";
+  try {
+    st.data = await api("/api/rescan", {});
+    render();
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
+$("#theme").addEventListener("click", () => setTheme(currentTheme() === "dark" ? "light" : "dark"));
+try {
+  const saved = localStorage.getItem("decisions-theme");
+  if (saved) setTheme(saved);
+  else $("#theme").textContent = currentTheme() === "dark" ? "light" : "dark";
+} catch {}
+
+refresh();
+setInterval(refresh, POLL_MS);

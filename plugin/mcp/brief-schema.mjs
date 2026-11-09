@@ -1,0 +1,78 @@
+// The decision brief: one format for briefs a session files itself (request_decision) and briefs
+// the inbox writes from a transcript. The inbox shows the decisions first, each self-contained.
+
+const OPTION = {
+  type: "object",
+  properties: {
+    label: { type: "string", description: "Short name of the answer, in the session's own words where it gave choices." },
+    consequence: { type: "string", description: "What happens if it's chosen, concretely, in one sentence." },
+    reply: { type: "string", description: "What the user types to give this answer: short, specific, and readable on its own line next to answers to the other decisions." },
+  },
+  required: ["label", "consequence", "reply"],
+};
+
+const DECISION = {
+  type: "object",
+  properties: {
+    title: { type: "string", description: "A name for this decision, 2-5 words, used in the list and in the reply: 'Block-linked rows', 'MySQL CI job'." },
+    question: { type: "string", description: "The choice as a plain question, under 20 words, with no unexplained labels." },
+    context: {
+      type: "string",
+      description:
+        "What this decision is about and why it needs making, in 1-3 sentences, for someone who has never seen the session. Define every label in place the first time it appears: 'Q1 (rows linked to the org only through a DynamoDB block)', '#10964 (apply and undo)'.",
+    },
+    facts: {
+      type: "array",
+      items: { type: "string" },
+      description: "0-4 facts that bear on this choice only: a person's view in their own words, a number, a constraint, a risk. Under 25 words each.",
+    },
+    options: { type: "array", minItems: 2, maxItems: 4, items: OPTION },
+    recommended: { type: "integer", description: "1-based index of the recommended option; 0 for none." },
+    reason: { type: "string", description: "Why that option, in one sentence. Empty if none is recommended." },
+    quote: { type: "string", description: "The sentence in the session's message that raises this decision, copied exactly; empty if none does." },
+  },
+  required: ["title", "question", "context", "facts", "options", "recommended", "reason", "quote"],
+};
+
+export function briefSchema(kinds) {
+  return {
+    type: "object",
+    properties: {
+      kind: {
+        type: "string",
+        enum: kinds,
+        description:
+          "decision: choose between options. approval: yes or no to a proposed action. question: information only the user has. review: look at something produced. next_step: nothing was asked, but the work moves when the user does or says something. fyi: finished, nothing left to do. none: no meaningful output.",
+      },
+      headline: { type: "string", description: "Under 70 characters, plain words, no unexplained labels: what this session needs from the user. Shown in lists." },
+      situation: { type: "string", description: "Where the work stands and what is waiting on the user, in at most two sentences. No history." },
+      decisions: {
+        type: "array",
+        description:
+          "One entry per independent choice, in the order the session raises them. Split bundles: 'go with my answers to Q1-Q3, add the CI job, and start a new agent?' is five decisions (Q1, Q2, Q3, the CI job, the new agent), each with its own options and recommendation. Never offer options that combine answers to different decisions.",
+        items: DECISION,
+      },
+      background: {
+        type: "array",
+        items: { type: "string" },
+        description: "0-5 facts about the session as a whole that help but aren't specific to one decision. Under 25 words each.",
+      },
+      missing: { type: "string", description: "What the user would need to decide that the session doesn't know (a view nobody recorded, a number nobody measured). Empty if nothing." },
+      urgency: { type: "string", enum: ["high", "normal", "low"], description: "high: work is blocked or something is at risk. low: an optional next step." },
+    },
+    required: ["kind", "headline", "situation", "decisions", "background", "missing", "urgency"],
+  };
+}
+
+// What makes a brief usable, checked before it's accepted.
+export function briefProblems(b) {
+  const problems = [];
+  if (!b?.headline) problems.push("headline is empty");
+  if (!Array.isArray(b?.decisions) || !b.decisions.length) problems.push("give at least one decision");
+  else
+    b.decisions.forEach((d, n) => {
+      if (!d.question || !d.context) problems.push(`decision ${n + 1} needs a question and its context`);
+      if (!Array.isArray(d.options) || d.options.length < 2) problems.push(`decision ${n + 1} needs at least two options`);
+    });
+  return problems;
+}
