@@ -112,15 +112,28 @@ function renderList() {
   $("#status").textContent = st.data.error ? `herdr: ${st.data.error}` : st.data.scanning ? "scanning…" : st.data.scannedAt ? (Date.now() - Date.parse(st.data.scannedAt) < 60000 ? "scanned just now" : `scanned ${ago(st.data.scannedAt)} ago`) : "starting…";
 }
 
-// Turns PR and ticket references into links: full URLs, owner/repo#123, #123 (in the
-// session's own GitHub repo) and Linear ids like QUI-123.
-const LINK = /(https?:\/\/[^\s)"'<>]+)|\b([\w.-]+\/[\w.-]+)#(\d+)\b|(?<![\w/])#(\d{2,6})\b|\b(QUI-\d+)\b/g;
+// Turns PR and ticket references into links: full URLs, owner/repo#123, repo#123 (a repo in the
+// same GitHub org as the session), #123 (the session's own repo) and Linear ids like QUI-123.
+const LINK = /(https?:\/\/[^\s)"'<>]+)|\b([\w.-]+\/[\w.-]+)#(\d+)\b|(?<![\w/.-])([a-z][a-z0-9_.-]{2,})#(\d+)\b|(?<![\w/])#(\d{2,6})\b|\b(QUI-\d+)\b/g;
+function githubOwner(i) {
+  // The session's own org, or else the org of any session that has a GitHub remote.
+  return i.github?.split("/")[0] ?? st.data?.items.find((x) => x.github)?.github.split("/")[0] ?? null;
+}
 function linkify(text, i) {
   const out = [];
   let last = 0;
+  const owner = githubOwner(i);
   for (const m of String(text ?? "").matchAll(LINK)) {
-    const [all, url, repo, repoNum, num, ticket] = m;
-    const href = url ?? (repo ? `https://github.com/${repo}/pull/${repoNum}` : num ? (i.github ? `https://github.com/${i.github}/pull/${num}` : null) : `https://linear.app/meetquinn/issue/${ticket}`);
+    const [all, url, repo, repoNum, shortRepo, shortNum, num, ticket] = m;
+    const href =
+      url ??
+      (repo
+        ? `https://github.com/${repo}/pull/${repoNum}`
+        : shortRepo
+          ? owner && `https://github.com/${owner}/${shortRepo}/pull/${shortNum}`
+          : num
+            ? i.github && `https://github.com/${i.github}/pull/${num}`
+            : `https://linear.app/meetquinn/issue/${ticket}`);
     if (!href) continue;
     out.push(text.slice(last, m.index), h("a", { href, target: "_blank", rel: "noopener" }, all));
     last = m.index + all.length;
@@ -203,7 +216,7 @@ function decisionBlock(i, d, n, total) {
   return h(
     "section",
     { class: `dec${picks[n] !== undefined ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, d.title) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}`) : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}`) : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
