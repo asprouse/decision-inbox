@@ -8,7 +8,8 @@ const POLL_MS = 4000;
 
 // picks: the option chosen per ask, per session. drafts: the reply being written, per session.
 // notes: your own words per decision, as the answer or added to the picked option.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {} };
+// unfold: stale decisions you chose to look at anyway.
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -210,14 +211,14 @@ function pick(i, n, k) {
 function acceptRecommended(i) {
   const picks = picksOf(i);
   briefOf(i.decision).decisions.forEach((d, n) => {
-    if (!answered(i, n) && d.recommended > 0) picks[n] = d.recommended - 1;
+    if (!answered(i, n) && !staleOf(i, n) && d.recommended > 0) picks[n] = d.recommended - 1;
   });
   st.drafts[i.sessionId] = compose(i);
   render();
 }
 // The decision to answer next: the first one without an answer. Number keys answer it.
 function nextUndecided(i) {
-  return briefOf(i.decision).decisions.findIndex((_, n) => !answered(i, n));
+  return briefOf(i.decision).decisions.findIndex((_, n) => !answered(i, n) && !staleOf(i, n));
 }
 function answeredCount(i) {
   return briefOf(i.decision).decisions.filter((_, n) => answered(i, n)).length;
@@ -258,8 +259,53 @@ function noteBox(i, d, n) {
   return h("div", { class: "own" }, h("span", { class: "pen" }, "✎"), ta);
 }
 
+// Stale: a PR the decision acts on has merged or closed. Collapsed to what changed, with N/A
+// (which answers it by telling the session) unless you choose to look at it anyway.
+const staleOf = (i, n) => i.stale?.[n] ?? null;
+const staleWords = (x) => `${x.ref.replace(/^[^/]+\//, "")} ${x.state === "MERGED" ? "merged" : "closed"} ${x.at ? `${ago(x.at)} ago` : ""}`.trim();
+function markNA(i, n) {
+  const s = staleOf(i, n);
+  delete picksOf(i)[n];
+  notesOf(i)[n] = `N/A: ${s.map((x) => `${x.ref} already ${x.state === "MERGED" ? "merged" : "closed"}`).join(", ")}`;
+  st.drafts[i.sessionId] = compose(i);
+  render();
+}
+function markAllNA(i) {
+  briefOf(i.decision).decisions.forEach((_, n) => {
+    if (staleOf(i, n) && !answered(i, n)) {
+      const s = staleOf(i, n);
+      notesOf(i)[n] = `N/A: ${s.map((x) => `${x.ref} already ${x.state === "MERGED" ? "merged" : "closed"}`).join(", ")}`;
+    }
+  });
+  st.drafts[i.sessionId] = compose(i);
+  render();
+}
+
 // One decision, self-contained: question, what it's about, what bears on it, the options.
 function decisionBlock(i, d, n, total) {
+  const stale = staleOf(i, n);
+  const unfold = (st.unfold[i.sessionId] ??= {});
+  if (stale && !unfold[n]) {
+    const na = notesOf(i)[n]?.startsWith("N/A");
+    return h(
+      "section",
+      { class: `dec stale${answered(i, n) ? " done" : ""}`, id: `dec-${n}` },
+      h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, h("span", { class: "stale-tag" }, "stale"), na ? h("span", { class: "chosen" }, "✓ N/A") : null),
+      h("p", { class: "stale-what" }, linkify(d.question, i)),
+      h(
+        "p",
+        { class: "stale-why" },
+        stale.map((x, k) => [k ? ", " : "", h("a", { href: x.url, target: "_blank", rel: "noopener", title: x.title }, staleWords(x))]),
+        ". The session may not know, and may be asking about something already done.",
+      ),
+      h(
+        "div",
+        { class: "stale-actions" },
+        na ? null : h("button", { class: "btn", type: "button", onclick: () => markNA(i, n), title: "Answer it as not applicable, telling the session why" }, "N/A"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => ((unfold[n] = true), render()) }, "show anyway"),
+      ),
+    );
+  }
   const picks = picksOf(i);
   const current = n === nextUndecided(i);
   return h(
@@ -315,6 +361,9 @@ function decideView(i) {
     ),
     deciding(i) && total
       ? [
+          b.decisions.length && b.decisions.every((_, n) => staleOf(i, n))
+            ? h("div", { class: "stale-banner" }, h("span", {}, "Everything here acts on PRs that have since merged or closed. The session doesn't know yet."), h("button", { class: "btn primary", type: "button", onclick: () => markAllNA(i) }, "mark all N/A"))
+            : null,
           total > 1 ? h("div", { class: "dec-bar" }, h("span", {}, `${total} decisions`, h("span", { class: "dim" }, ` · ${decided} answered`)), hasRecs ? h("button", { class: "btn", type: "button", onclick: () => acceptRecommended(i), title: "Pick the recommended option for every decision you haven't answered (a)" }, "use all recommendations") : null) : null,
           b.decisions.map((x, n) => decisionBlock(i, x, n, total)),
         ]

@@ -257,3 +257,13 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .own .note:focus { border-style: solid; border-color: var(--lavender); background: var(--mantle); }
 .own .note:not(:placeholder-shown) { border-style: solid; border-color: var(--surface2); }
 .own:focus-within .pen { color: var(--lavender); }
+
+/* Stale: a PR it acts on has merged or closed since. Dimmed and folded. */
+.dec.stale { border-left-color: var(--surface1); border-left-style: dashed; gap: 6px; }
+.dec.stale.done { border-left-color: var(--green); }
+.stale-tag { color: var(--peach); }
+.stale-what { font-size: 13.5px; color: var(--overlay1); text-decoration: line-through; text-decoration-color: var(--surface2); }
+.stale-why { font-size: 12px; color: var(--subtext0); }
+.stale-why a { color: var(--peach); }
+.stale-actions { display: flex; gap: 6px; }
+.stale-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--peach); border-radius: 6px; font-size: 12.5px; color: var(--subtext1); }

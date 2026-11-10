@@ -30,8 +30,13 @@ const DECISION = {
     recommended: { type: "integer", description: "1-based index of the recommended option; 0 for none." },
     reason: { type: "string", description: "Why that option, in one sentence. Empty if none is recommended." },
     quote: { type: "string", description: "The sentence in the session's message that raises this decision, copied exactly; empty if none does." },
+    refs: {
+      type: "array",
+      items: { type: "string", pattern: "^[\\w.-]+/[\\w.-]+#\\d+$" },
+      description: "The GitHub PRs and issues this decision acts on (to merge, review, apply, close), as owner/repo#number with the real repo: 'MeetQuinn/lunapark-infra#237', not '#237'. Empty if none.",
+    },
   },
-  required: ["title", "question", "context", "facts", "options", "recommended", "reason", "quote"],
+  required: ["title", "question", "context", "facts", "options", "recommended", "reason", "quote", "refs"],
 };
 
 export function briefSchema(kinds) {

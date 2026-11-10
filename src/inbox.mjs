@@ -7,6 +7,7 @@ import { HOME, ROOT } from "./config.mjs";
 import * as herdr from "./herdr.mjs";
 import { classify } from "./classify.mjs";
 import { gitInfo } from "./git.mjs";
+import * as github from "./github.mjs";
 import { lastTurn } from "./transcript.mjs";
 
 export { ROOT };
@@ -14,7 +15,7 @@ const STATE_DIR = HOME;
 const STATE_FILE = join(STATE_DIR, "state.json");
 const CONCURRENCY = 4;
 // Bump when the classification schema changes, so cached results are redone.
-const CLASSIFY_VERSION = 9;
+const CLASSIFY_VERSION = 10;
 
 export async function loadState() {
   try {
@@ -99,6 +100,8 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
       while (i < todo.length) {
         const s = todo[i++];
         try {
+          const refs = github.refsIn(`${s.said ?? ""}\n${(s.history ?? "").slice(-20_000)}`, s.github);
+          s.prStates = refs.length ? await github.states(refs).catch(() => null) : null;
           const result = await classify(s);
           fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() };
         } catch (e) {
@@ -114,7 +117,45 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
     await saveState(state);
   }
 
-  return sessions.map((s) => toItem(s, state, now)).sort(byPriority);
+  const items = sessions.map((s) => toItem(s, state, now));
+  await markStale(items).catch((e) => console.error(`stale check: ${e.message}`));
+  return items.sort(byPriority);
+}
+
+// The actionable text of each decision: its question and options, whatever the brief's format.
+// A PR mentioned there is one the decision acts on; context and facts are just background.
+function decisionTexts(d) {
+  const opts = (os) => (os ?? []).map((o) => `${o.label} ${o.reply}`).join(" ");
+  if (Array.isArray(d.decisions)) return d.decisions.map((x) => `${x.title} ${x.question} ${opts(x.options)}`);
+  if (Array.isArray(d.asks)) return d.asks.map((x) => `${x.question} ${opts(x.options)}`);
+  return [`${d.question} ${opts(d.options)}`];
+}
+
+// A decision is stale when it acts on a PR or issue that has since merged or closed: sessions
+// don't re-check GitHub, so they keep asking about work that's already done. Sets
+// item.stale[n] = [{ ref, state, at, title, url }] for each such decision.
+const RECENT_MS = 30 * 24 * 60 * 60_000;
+async function markStale(items) {
+  const asked = items.filter((i) => i.decision && !["fyi", "none"].includes(i.decision.kind));
+  // A decision's own refs when the brief names them; otherwise what its question and options mention.
+  const perItem = asked.map((i) => {
+    const list = Array.isArray(i.decision.decisions) ? i.decision.decisions : null;
+    return decisionTexts(i.decision).map((t, n) => github.explicitRefs(list?.[n]) ?? github.refsIn(t, i.github));
+  });
+  const all = perItem.flat(2);
+  if (!all.length) return;
+  const st = await github.states(all);
+  asked.forEach((i, k) => {
+    const stale = {};
+    perItem[k].forEach((refs, n) => {
+      // Only recent changes: one closed long ago is a wrong match (another repo's #237), not news.
+      const done = refs
+        .map((ref) => ({ ref, ...st[ref] }))
+        .filter((x) => x.state && x.state !== "OPEN" && x.at && Date.now() - Date.parse(x.at) < RECENT_MS);
+      if (done.length) stale[n] = done.map(({ ref, kind, state, at, title, url }) => ({ ref, kind, state, at, title, url }));
+    });
+    if (Object.keys(stale).length) i.stale = stale;
+  });
 }
 
 const isCurrent = (cached, s) => cached?.key === s.key && cached.v === CLASSIFY_VERSION;

@@ -20,6 +20,7 @@ Other rules:
 - A session that reports progress or says it's done usually still has a next move: a PR to merge or review, the next planned task to start, a result to check. That's next_step, with that move as one decision. Use fyi only when nothing at all is left to do.
 - If background agents are still running and the conversation names something the engineer can do meanwhile, that's the next_step.
 - An offered optional next step ("Want me to...?") is a low-urgency decision.
+- The current GitHub state, when given, is newer than the conversation. Drop decisions it has made moot (merging or reviewing a PR that has since merged or closed) and don't present them as open.
 - If the session is stopped on a permission prompt, the decision is whether to let it run that tool call: what it would do and why. The engineer answers it in the session.`;
 
 export function classify(session) {
@@ -32,6 +33,12 @@ export function classify(session) {
     session.pendingAsk ? `\nThe agent is showing a ${session.pendingAsk.tool} widget:\n${JSON.stringify(session.pendingAsk.input).slice(0, 4000)}` : "",
     session.pendingTool ? `\nThe session is stopped on a permission prompt in the terminal, asking to run ${session.pendingTool.tool}:\n${JSON.stringify(session.pendingTool.input).slice(0, 3000)}` : "",
     session.yourMove ? `\nThe agent's turn has ended; background agents it started are still running.` : "",
+    session.prStates && Object.keys(session.prStates).length
+      ? `\n## Current GitHub state of the PRs and issues mentioned (live, newer than the conversation)\n${Object.entries(session.prStates)
+          .filter(([, v]) => v)
+          .map(([ref, v]) => `- ${ref}: ${v.state === "MERGED" ? `merged ${v.at}` : v.state === "CLOSED" ? `closed ${v.at}` : "open"} — ${v.title}`)
+          .join("\n")}`
+      : "",
   ].join("\n");
 
   return new Promise((resolve, reject) => {
