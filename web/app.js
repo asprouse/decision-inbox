@@ -7,7 +7,8 @@ const TOKEN = document.querySelector('meta[name="decisions-token"]').content;
 const POLL_MS = 4000;
 
 // picks: the option chosen per ask, per session. drafts: the reply being written, per session.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, drafts: {} };
+// notes: your own words per decision, as the answer or added to the picked option.
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -177,17 +178,28 @@ function briefOf(d) {
 const busy = (i) => i.status === "working";
 const deciding = (i) => (isOpen(i) || isExplaining(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
 
-// Picks: the option chosen per decision. The reply is built from them, one line per decision.
+// Picks: the option chosen per decision. Notes: your own words for a decision, which are the
+// answer on their own or are added to the picked option. The reply has one line per decision.
 function picksOf(i) {
   return (st.picks[i.sessionId] ??= {});
 }
+function notesOf(i) {
+  return (st.notes[i.sessionId] ??= {});
+}
+const answered = (i, n) => picksOf(i)[n] !== undefined || Boolean(notesOf(i)[n]?.trim());
+function answerFor(i, d, n) {
+  const k = picksOf(i)[n];
+  const reply = k === undefined ? "" : d.options[k].reply;
+  const note = notesOf(i)[n]?.trim() ?? "";
+  return reply && note ? `${reply} ${/[.!?]$/.test(reply) ? "" : "— "}${note}` : reply || note;
+}
 function compose(i) {
   const b = briefOf(i.decision);
-  const picks = picksOf(i);
-  const lines = b.decisions.flatMap((d, n) => (picks[n] === undefined ? [] : [{ d, o: d.options[picks[n]] }]));
-  if (!lines.length) return "";
-  if (b.decisions.length === 1) return lines[0].o.reply;
-  return lines.map(({ d, o }) => `${d.title ? `${d.title}: ` : ""}${o.reply}`).join("\n");
+  const lines = b.decisions.flatMap((d, n) => {
+    const a = answerFor(i, d, n);
+    return a ? [`${b.decisions.length > 1 && d.title ? `${d.title}: ` : ""}${a}`] : [];
+  });
+  return lines.join("\n");
 }
 function pick(i, n, k) {
   const picks = picksOf(i);
@@ -198,15 +210,52 @@ function pick(i, n, k) {
 function acceptRecommended(i) {
   const picks = picksOf(i);
   briefOf(i.decision).decisions.forEach((d, n) => {
-    if (picks[n] === undefined && d.recommended > 0) picks[n] = d.recommended - 1;
+    if (!answered(i, n) && d.recommended > 0) picks[n] = d.recommended - 1;
   });
   st.drafts[i.sessionId] = compose(i);
   render();
 }
-// The decision to answer next: the first one without a pick. Number keys answer it.
+// The decision to answer next: the first one without an answer. Number keys answer it.
 function nextUndecided(i) {
-  const picks = picksOf(i);
-  return briefOf(i.decision).decisions.findIndex((_, n) => picks[n] === undefined);
+  return briefOf(i.decision).decisions.findIndex((_, n) => !answered(i, n));
+}
+function answeredCount(i) {
+  return briefOf(i.decision).decisions.filter((_, n) => answered(i, n)).length;
+}
+
+// Your own words for one decision. Typing updates the reply and the progress in place, without a
+// full redraw, so the box keeps focus.
+function noteBox(i, d, n) {
+  const ta = h("textarea", { rows: 1, class: "note", placeholder: picksOf(i)[n] === undefined ? "or answer in your own words…" : "add to that answer…", disabled: i.status === "blocked" });
+  ta.value = notesOf(i)[n] ?? "";
+  const fit = () => {
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 240)}px`;
+  };
+  ta.addEventListener("input", () => {
+    notesOf(i)[n] = ta.value;
+    st.drafts[i.sessionId] = compose(i);
+    fit();
+    const block = ta.closest(".dec");
+    block?.classList.toggle("done", answered(i, n));
+    // The label beside the title: the picked option, with "+ note", or your own answer.
+    const top = block?.querySelector(".dec-top");
+    let chosen = top?.querySelector(".chosen");
+    const k = picksOf(i)[n];
+    const label = k !== undefined ? `✓ ${d.options[k].label}${ta.value.trim() ? " + note" : ""}` : ta.value.trim() ? "✎ your answer" : "";
+    if (top && label && !chosen) top.append((chosen = h("span", { class: "chosen" })));
+    if (chosen) label ? (chosen.textContent = label) : chosen.remove();
+    const bar = document.querySelector(".composer textarea");
+    if (bar) bar.value = st.drafts[i.sessionId];
+    const progress = document.querySelector(".composer .progress");
+    if (progress) {
+      const total = briefOf(i.decision).decisions.length;
+      progress.textContent = `${answeredCount(i)}/${total}`;
+      progress.classList.toggle("all", answeredCount(i) === total);
+    }
+  });
+  requestAnimationFrame(fit);
+  return h("div", { class: "own" }, h("span", { class: "pen" }, "✎"), ta);
 }
 
 // One decision, self-contained: question, what it's about, what bears on it, the options.
@@ -215,8 +264,8 @@ function decisionBlock(i, d, n, total) {
   const current = n === nextUndecided(i);
   return h(
     "section",
-    { class: `dec${picks[n] !== undefined ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}`) : null),
+    { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -237,6 +286,7 @@ function decisionBlock(i, d, n, total) {
         ),
       ),
     ),
+    noteBox(i, d, n),
     d.reason ? h("p", { class: "why" }, h("span", { class: "dim" }, "why "), linkify(d.reason, i)) : null,
   );
 }
@@ -250,8 +300,8 @@ function decideView(i) {
   const b = briefOf(d);
   const total = b.decisions.length;
   const picks = picksOf(i);
-  const decided = b.decisions.filter((_, n) => picks[n] !== undefined).length;
-  const hasRecs = b.decisions.some((x, n) => x.recommended > 0 && picks[n] === undefined);
+  const decided = answeredCount(i);
+  const hasRecs = b.decisions.some((x, n) => x.recommended > 0 && !answered(i, n));
   return h(
     "div",
     { class: "decide" },
@@ -326,7 +376,7 @@ function highlight(root, quote) {
 function composer(i) {
   const b = briefOf(i.decision);
   const total = b?.decisions.length ?? 0;
-  const decided = Object.values(picksOf(i)).filter((v) => v !== undefined).length;
+  const decided = total ? answeredCount(i) : 0;
   const blocked = i.status === "blocked";
   const ta = h("textarea", { rows: 1, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵", disabled: blocked });
   ta.value = st.drafts[i.sessionId] ?? "";
@@ -339,7 +389,7 @@ function composer(i) {
     fit();
   });
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) confirmSend(i, { text: ta.value.trim() });
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(i, ta.value.trim());
   });
   requestAnimationFrame(fit);
   return h(
@@ -348,7 +398,7 @@ function composer(i) {
     total > 1 ? h("span", { class: `progress${decided === total ? " all" : ""}` }, `${decided}/${total}`) : null,
     h("span", { class: "prompt" }, "❯"),
     ta,
-    h("button", { class: "btn primary", type: "button", disabled: blocked, onclick: () => confirmSend(i, { text: ta.value.trim() }) }, busy(i) ? "queue" : "send"),
+    h("button", { class: "btn primary", type: "button", disabled: blocked, onclick: () => send(i, ta.value.trim()) }, busy(i) ? "queue" : "send"),
   );
 }
 
@@ -449,26 +499,25 @@ function statusLines(i) {
   ].filter(Boolean);
 }
 
-function confirmSend(i, { text }) {
+// Sends what the answer bar shows. The bar is the confirmation: what you see is what goes.
+let sending = false;
+async function send(i, text) {
   if (!text) return toast("Nothing to send", true);
-  const dlg = $("#confirm");
+  if (sending) return;
+  sending = true;
   const queued = busy(i);
-  dlg.querySelector(".confirm-to").textContent = queued ? `Queue for “${i.title}”? It's still working; this runs when its turn ends.` : `Send to “${i.title}”?`;
-  dlg.querySelector(".confirm-text").textContent = text;
-  dlg.returnValue = "";
-  dlg.onclose = async () => {
-    if (dlg.returnValue !== "send") return;
-    try {
-      await api("/api/send", { id: i.sessionId, text, queue: queued });
-      toast(queued ? `Queued for ${i.title}` : `Sent to ${i.title}`);
-      delete st.picks[i.sessionId];
-      delete st.drafts[i.sessionId];
-      next(i);
-    } catch (e) {
-      toast(e.message, true);
-    }
-  };
-  dlg.showModal();
+  try {
+    await api("/api/send", { id: i.sessionId, text, queue: queued });
+    toast(queued ? `Queued for ${i.title}; it runs when its turn ends` : `Sent to ${i.title}`);
+    delete st.picks[i.sessionId];
+    delete st.drafts[i.sessionId];
+    delete st.notes[i.sessionId];
+    next(i);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    sending = false;
+  }
 }
 
 // After answering, move to the next decision so a run through the inbox is one motion.
@@ -532,7 +581,7 @@ async function refresh() {
     }
     // Re-render the main pane only when something changed, so typing and iframes aren't reset.
     if (j !== lastJson) {
-      const typing = document.activeElement?.tagName === "TEXTAREA" && document.activeElement.value;
+      const typing = document.activeElement?.tagName === "TEXTAREA";
       lastJson = j;
       if (typing) renderList();
       else render();

@@ -155,11 +155,6 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .chip .key { color: var(--overlay1); margin-right: 6px; font-weight: 700; }
 .answer .reply { flex: 1 1 320px; margin: 0; padding: 4px 8px; }
 
-.confirm { font: 13px/1.55 var(--mono); color: var(--text); background: var(--mantle); border: 1px solid var(--surface1); border-radius: 6px; padding: 18px; width: min(560px, 92vw); }
-.confirm::backdrop { background: rgb(17 17 27 / 0.6); }
-.confirm-to { font-weight: 700; margin-bottom: 10px; }
-.confirm-text { font: inherit; white-space: pre-wrap; color: var(--subtext1); background: var(--base); border-left: 2px solid var(--green); padding: 10px 12px; max-height: 300px; overflow: auto; margin: 0 0 14px; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); font: 12px var(--mono); background: var(--surface0); color: var(--text); border-left: 2px solid var(--green); padding: 6px 12px; border-radius: 4px; z-index: 10; }
 .toast.bad { border-left-color: var(--red); }
 
@@ -254,3 +249,11 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .composer textarea { flex: 1; font: inherit; font-size: 13px; line-height: 20px; color: var(--text); background: var(--base); border: 1px solid var(--surface0); border-radius: 4px; outline: none; resize: none; min-height: 30px; max-height: 200px; padding: 4px 10px; }
 .composer textarea:focus { border-color: var(--lavender); }
 .composer .btn { line-height: 22px; }
+
+/* Your own words for a decision: under its options, quiet until used. */
+.own { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 0 2px; }
+.own .pen { color: var(--overlay0); line-height: 28px; width: 18px; text-align: center; flex: none; }
+.own .note { flex: 1; font: inherit; font-size: 13px; line-height: 20px; color: var(--text); background: transparent; border: 1px dashed var(--surface1); border-radius: 4px; outline: none; resize: none; min-height: 30px; max-height: 240px; padding: 4px 10px; }
+.own .note:focus { border-style: solid; border-color: var(--lavender); background: var(--mantle); }
+.own .note:not(:placeholder-shown) { border-style: solid; border-color: var(--surface2); }
+.own:focus-within .pen { color: var(--lavender); }
