@@ -1,13 +1,14 @@
-/* Decision inbox. Looks like herdr: Catppuccin (Mocha dark, Latte light), monospace,
-   flat panels separated by rules. One focal point per screen: the question. */
+/* Decision inbox. Looks like herdr in Ghostty: Ghostty's default background (#282c34) and
+   greys, with herdr's Catppuccin accents; Catppuccin Latte in light. Monospace, flat panels
+   separated by rules. One focal point per screen: the question. */
 :root {
   color-scheme: dark;
-  --crust: #11111b; --mantle: #181825; --base: #1e1e2e;
-  --surface0: #313244; --surface1: #45475a; --surface2: #585b70;
-  --overlay0: #6c7086; --overlay1: #7f849c; --subtext0: #a6adc8; --subtext1: #bac2de; --text: #cdd6f4;
+  --crust: #1b1e23; --mantle: #21252b; --base: #282c34;
+  --surface0: #323843; --surface1: #3e4451; --surface2: #4f5666;
+  --overlay0: #636b78; --overlay1: #7f8794; --subtext0: #a9b0bc; --subtext1: #c8cdd5; --text: #eceff4;
   --lavender: #b4befe; --blue: #89b4fa; --sapphire: #74c7ec; --teal: #94e2d5; --green: #a6e3a1;
   --yellow: #f9e2af; --peach: #fab387; --red: #f38ba8; --mauve: #cba6f7;
-  --on-accent: #1e1e2e;
+  --on-accent: #21252b;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 :root[data-theme="light"] {
@@ -18,17 +19,6 @@
   --lavender: #7287fd; --blue: #1e66f5; --sapphire: #209fb5; --teal: #179299; --green: #40a02b;
   --yellow: #df8e1d; --peach: #fe640b; --red: #d20f39; --mauve: #8839ef;
   --on-accent: #eff1f5;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
-    --crust: #dce0e8; --mantle: #e6e9ef; --base: #eff1f5;
-    --surface0: #ccd0da; --surface1: #bcc0cc; --surface2: #acb0be;
-    --overlay0: #9ca0b0; --overlay1: #8c8fa1; --subtext0: #6c6f85; --subtext1: #5c5f77; --text: #4c4f69;
-    --lavender: #7287fd; --blue: #1e66f5; --sapphire: #209fb5; --teal: #179299; --green: #40a02b;
-    --yellow: #df8e1d; --peach: #fe640b; --red: #d20f39; --mauve: #8839ef;
-    --on-accent: #eff1f5;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -268,3 +258,35 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .stale-why a { color: var(--peach); }
 .stale-actions { display: flex; gap: 6px; }
 .stale-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--peach); border-radius: 6px; font-size: 12.5px; color: var(--subtext1); }
+
+/* Collapsed nav: the session list hidden, for side-by-side windows. » in the bar brings it back. */
+.nav-open { display: none; }
+body.app.nav-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+body.app.nav-collapsed .side { display: none; }
+body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
+
+/* "herdr is on X · go there": you switched sessions in herdr mid-answer. */
+.herdr-on { font-size: 12px; color: var(--subtext0); white-space: nowrap; display: inline-block; padding: 2px 8px; border: 1px solid var(--lavender); border-radius: 4px; }
+.herdr-on b { color: var(--text); display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.herdr-on a { color: var(--lavender); }
+.herdr-on .x { margin-left: 6px; color: var(--overlay1); }
+
+/* The bar fits a half-screen window: icons instead of labels, a shorter path, nothing wraps. */
+.main { container-type: inline-size; container-name: main; }
+.bar, .bar * { white-space: nowrap; }
+.bar .ico { display: none; }
+.tabs .tab { flex: none; }
+@container main (max-width: 1080px) {
+  .bar { gap: 10px; padding: 0 12px; }
+  .bar .lbl { display: none; }
+  .bar .ico { display: inline; }
+  .actions .btn { padding: 3px 7px; }
+  .tab { padding: 0 9px; }
+  .crumbs .br, .crumbs .br + .sep, .crumbs .dim:last-child, .crumbs .sep:has(+ .dim:last-child) { display: none; }
+  .herdr-on b { max-width: 14ch; }
+}
+@container main (max-width: 760px) {
+  .crumbs .wt { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+  .body { padding: 20px 16px 40px; }
+  .decide { gap: 22px; }
+}

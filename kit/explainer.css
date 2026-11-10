@@ -2,7 +2,7 @@
    Components are plain HTML with x- classes; see /kit/ for every one with its markup. */
 @import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap");
 
-/* Catppuccin, like herdr and the decision inbox: Latte in light, Mocha in dark. */
+/* Like herdr in Ghostty and the decision inbox: Ghostty's background with Catppuccin accents in dark, Catppuccin Latte in light. */
 :root {
   color-scheme: light;
   --bg: #eff1f5;
@@ -36,18 +36,18 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #1e1e2e; --surface: #181825; --surface-2: #313244; --ink: #cdd6f4; --ink-2: #a6adc8; --ink-3: #7f849c;
-    --line: #313244; --line-2: #45475a; --accent: #b4befe; --accent-soft: #36384f; --good: #a6e3a1; --good-soft: #343e40;
-    --warn: #f9e2af; --warn-soft: #413d43; --bad: #f38ba8; --bad-soft: #402f42; --info: #89b4fa; --info-soft: #2f364f;
-    --mauve: #cba6f7; --teal: #94e2d5; --on-accent: #1e1e2e;
+    --bg: #282c34; --surface: #21252b; --surface-2: #323843; --ink: #eceff4; --ink-2: #a9b0bc; --ink-3: #7f8794;
+    --line: #323843; --line-2: #3e4451; --accent: #b4befe; --accent-soft: #3e4354; --good: #a6e3a1; --good-soft: #3c4945;
+    --warn: #f9e2af; --warn-soft: #494948; --bad: #f38ba8; --bad-soft: #483b47; --info: #89b4fa; --info-soft: #384254;
+    --mauve: #cba6f7; --teal: #94e2d5; --on-accent: #21252b;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1e1e2e; --surface: #181825; --surface-2: #313244; --ink: #cdd6f4; --ink-2: #a6adc8; --ink-3: #7f849c;
-  --line: #313244; --line-2: #45475a; --accent: #b4befe; --accent-soft: #36384f; --good: #a6e3a1; --good-soft: #343e40;
-  --warn: #f9e2af; --warn-soft: #413d43; --bad: #f38ba8; --bad-soft: #402f42; --info: #89b4fa; --info-soft: #2f364f;
-  --mauve: #cba6f7; --teal: #94e2d5; --on-accent: #1e1e2e;
+  --bg: #282c34; --surface: #21252b; --surface-2: #323843; --ink: #eceff4; --ink-2: #a9b0bc; --ink-3: #7f8794;
+  --line: #323843; --line-2: #3e4451; --accent: #b4befe; --accent-soft: #3e4354; --good: #a6e3a1; --good-soft: #3c4945;
+  --warn: #f9e2af; --warn-soft: #494948; --bad: #f38ba8; --bad-soft: #483b47; --info: #89b4fa; --info-soft: #384254;
+  --mauve: #cba6f7; --teal: #94e2d5; --on-accent: #21252b;
 }
 
 * { box-sizing: border-box; }

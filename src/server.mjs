@@ -12,6 +12,7 @@ import { extname, join, resolve } from "node:path";
 import { HOME, HOST, PORT, PUBLIC_URL, ROOT } from "./config.mjs";
 import * as explainers from "./explainers.mjs";
 import * as herdr from "./herdr.mjs";
+import { herdrEvents } from "./herdr-events.mjs";
 import * as inbox from "./inbox.mjs";
 
 const SCAN_MS = Number(process.env.DECISIONS_SCAN_SECONDS || 15) * 1000;
@@ -31,6 +32,7 @@ const TYPES = {
   ".woff2": "font/woff2",
   ".map": "application/json",
   ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
 };
 
 // Static trees: URL prefix → directory. Kit and vendor files are fetched by sandboxed
@@ -65,10 +67,22 @@ function allowedHosts() {
 export async function serve() {
   const token = await loadToken();
   const hosts = allowedHosts();
-  const live = { items: [], scannedAt: null, scanning: false, error: null };
+  const live = { items: [], scannedAt: null, scanning: false, error: null, focusedPane: null };
 
+  // Browsers listening on /api/events: told when you focus a session in herdr, and when the
+  // inbox changed (so they refresh at once instead of waiting for their next poll).
+  const clients = new Set();
+  const broadcast = (event, data) => {
+    for (const res of clients) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const focusEvent = () => ({ pane: live.focusedPane, sessionId: live.items.find((i) => i.pane === live.focusedPane)?.sessionId ?? null });
+
+  let again = false;
   async function rescan() {
-    if (live.scanning) return;
+    if (live.scanning) {
+      again = true; // something changed mid-scan: scan once more when this one ends
+      return;
+    }
     live.scanning = true;
     try {
       // Show sessions right away; briefs for changed sessions arrive when classified.
@@ -81,8 +95,29 @@ export async function serve() {
       live.error = e.message;
     } finally {
       live.scanning = false;
+      broadcast("changed", { scannedAt: live.scannedAt });
+      if (again) {
+        again = false;
+        rescan();
+      }
     }
   }
+
+  // herdr's event stream: follow focus, and rescan soon after any session's status changes.
+  let soon = null;
+  const events = herdrEvents();
+  events.on("focus", (pane) => {
+    live.focusedPane = pane;
+    broadcast("focus", focusEvent());
+  });
+  events.on("status", () => {
+    clearTimeout(soon);
+    soon = setTimeout(rescan, 800);
+  });
+  herdr
+    .listAgents()
+    .then((agents) => (live.focusedPane = agents.find((a) => a.focused)?.pane_id ?? null))
+    .catch(() => {});
 
   async function snapshot() {
     const xs = await explainers.list();
@@ -93,6 +128,7 @@ export async function serve() {
       scannedAt: live.scannedAt,
       scanning: live.scanning,
       error: live.error,
+      focusedPane: live.focusedPane,
     };
   }
 
@@ -121,6 +157,12 @@ export async function serve() {
     },
     "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
     "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
+    // Shows a session in the inbox windows that are already open. The CLI uses the count to
+    // decide whether to open a new window.
+    "POST /api/goto": async (b) => {
+      broadcast("goto", { sessionId: b.sessionId ?? null });
+      return { windows: clients.size };
+    },
     "POST /api/focus": async (b) => (await herdr.focus((await act(b)).pane), { ok: true }),
   };
 
@@ -131,6 +173,19 @@ export async function serve() {
       const path = decodeURIComponent(url.pathname);
 
       if (path === "/api/health") return json(res, 200, { ok: true });
+      // Server-sent events. EventSource can't set headers, so the token comes as a query parameter.
+      if (path === "/api/events") {
+        if (url.searchParams.get("token") !== token) return json(res, 403, { error: "missing or wrong token" });
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        res.write(`event: focus\ndata: ${JSON.stringify(focusEvent())}\n\n`);
+        clients.add(res);
+        const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+        req.on("close", () => {
+          clearInterval(ping);
+          clients.delete(res);
+        });
+        return;
+      }
       if (path.startsWith("/api/")) {
         if (req.headers["x-decisions-token"] !== token) return json(res, 403, { error: "missing or wrong token" });
         const handler = api[`${req.method} ${path}`];

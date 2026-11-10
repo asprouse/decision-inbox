@@ -1,0 +1,10 @@
+{
+  "name": "Decision Inbox",
+  "short_name": "Decisions",
+  "description": "What your herdr Claude sessions are waiting on you to decide",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#282c34",
+  "theme_color": "#21252b",
+  "icons": [{ "src": "/app/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

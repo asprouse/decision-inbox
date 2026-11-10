@@ -4,7 +4,8 @@ import { marked } from "/vendor/marked/marked.esm.js";
 import DOMPurify from "/vendor/dompurify/purify.es.mjs";
 
 const TOKEN = document.querySelector('meta[name="decisions-token"]').content;
-const POLL_MS = 4000;
+// A fallback: the server pushes changes as they happen (see listen()).
+const POLL_MS = 10_000;
 
 // picks: the option chosen per ask, per session. drafts: the reply being written, per session.
 // notes: your own words per decision, as the answer or added to the picked option.
@@ -459,7 +460,8 @@ function crumbs(i) {
   if (i.branch && i.branch !== i.worktree) bits.push(i.github ? h("a", { class: "br", href: `https://github.com/${i.github}/tree/${i.branch}`, target: "_blank", rel: "noopener", title: "branch" }, i.branch) : h("span", { class: "br", title: "branch" }, i.branch));
   bits.push(h("span", { class: "dim" }, i.status === "working" ? "working" : `waiting ${ago(i.waitingSince) || "now"}`));
   bits.push(h("span", { class: "dim", title: `session: ${i.title}` }, i.pane));
-  return h("div", { class: "crumbs" }, bits.flatMap((b, n) => (n ? [h("span", { class: "sep" }, "·"), b] : [b])));
+  const full = [i.github ?? repoLabel, i.worktree && `worktree ${i.worktree}`, i.branch && `branch ${i.branch}`, `pane ${i.pane}`, `session: ${i.title}`].filter(Boolean).join("\n");
+  return h("div", { class: "crumbs", title: full }, bits.flatMap((b, n) => (n ? [h("span", { class: "sep" }, "·"), b] : [b])));
 }
 
 function tabs(i, tab) {
@@ -495,14 +497,15 @@ function renderMain() {
   const head = h(
     "header",
     { class: "bar" },
+    h("button", { class: "btn ghost nav-open", type: "button", title: "Show the session list (\\)", onclick: () => setNav(false) }, "»"),
     crumbs(i),
     tabs(i, tab),
     h(
       "div",
       { class: "actions" },
-      h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Switch herdr to this session" }, "open in herdr"),
-      h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour") }, "snooze"),
-      h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new") }, "dismiss"),
+      h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new"), title: "Dismiss until the session says something new" }, h("span", { class: "ico" }, "✕"), h("span", { class: "lbl" }, "dismiss")),
     ),
   );
   // Three fixed slots, so an update can redraw the bar and the composer around an explainer
@@ -525,6 +528,7 @@ function renderMain() {
   }
   slots.foot.replaceChildren(deciding(i) ? composer(i) : "");
   main.scrollTop = scroll;
+  renderHerdrNote();
 }
 
 function mainSlots(main) {
@@ -571,10 +575,73 @@ async function send(i, text) {
 
 // After answering, move to the next decision so a run through the inbox is one motion.
 function next(answered) {
+  // Done with this one: go where herdr is, if you switched there meanwhile; else the next waiting.
+  const waiting = st.herdrOn && st.herdrOn !== answered.sessionId && st.data.items.some((x) => x.sessionId === st.herdrOn) ? st.herdrOn : null;
   const open = ordered().filter((x) => isOpen(x) && x.sessionId !== answered.sessionId);
-  select(open[0]?.sessionId ?? null);
+  st.herdrOn = null;
+  select(waiting ?? open[0]?.sessionId ?? null);
   refresh();
 }
+
+// Following herdr. You're mid-answer when this session has picks, notes or a draft not yet
+// sent, or you're typing; then the inbox offers to go where herdr is instead of jumping there.
+function midAnswer() {
+  const id = st.sel;
+  if (!id) return false;
+  if (document.activeElement?.tagName === "TEXTAREA") return true;
+  const picks = Object.values(st.picks[id] ?? {}).some((v) => v !== undefined);
+  const notes = Object.values(st.notes[id] ?? {}).some((v) => v?.trim());
+  return picks || notes || Boolean(st.drafts[id]?.trim());
+}
+function followHerdr(sessionId) {
+  if (!sessionId || sessionId === st.sel || !st.data?.items.some((x) => x.sessionId === sessionId)) {
+    if (sessionId === st.sel) st.herdrOn = null;
+    return renderHerdrNote();
+  }
+  if (midAnswer()) {
+    st.herdrOn = sessionId;
+    return renderHerdrNote();
+  }
+  st.herdrOn = null;
+  select(sessionId);
+}
+// "herdr is on X · go there", in the bar, while you finish the answer you're on.
+function renderHerdrNote() {
+  document.querySelector(".herdr-on")?.remove();
+  const target = st.herdrOn && st.data?.items.find((x) => x.sessionId === st.herdrOn);
+  const bar = document.querySelector(".bar");
+  if (!target || !bar) return;
+  bar.insertBefore(
+    h("span", { class: "herdr-on", title: `herdr is on ${target.title}` }, h("span", { class: "lbl" }, "herdr is on "), h("span", { class: "ico" }, "herdr → "), h("b", {}, target.title), h("span", { class: "lbl" }, " · "), h("a", { href: "#", class: "lbl", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, "go there"), h("a", { href: "#", class: "ico go", title: "go there", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, " ⏎"), h("a", { href: "#", class: "x", title: "stay here", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), renderHerdrNote()) }, "✕")),
+    bar.querySelector(".tabs"),
+  );
+}
+
+// Live updates from the server: herdr focus, and "the inbox changed" (refresh now).
+function listen() {
+  const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+  es.addEventListener("focus", (e) => {
+    const { sessionId } = JSON.parse(e.data);
+    if (st.data) followHerdr(sessionId);
+    else st.pendingFocus = sessionId;
+  });
+  es.addEventListener("changed", () => refresh());
+  // decisions open (ctrl+b d in herdr) asking this window to show a session.
+  es.addEventListener("goto", (e) => {
+    const { sessionId } = JSON.parse(e.data);
+    if (sessionId) followHerdr(sessionId);
+  });
+  // EventSource reconnects by itself; the poll below covers the gap.
+}
+
+// The sidebar, collapsible for side-by-side windows. Remembered across reloads.
+function setNav(collapsed) {
+  document.body.classList.toggle("nav-collapsed", collapsed);
+  try {
+    localStorage.setItem("decisions-nav", collapsed ? "collapsed" : "open");
+  } catch {}
+}
+const navCollapsed = () => document.body.classList.contains("nav-collapsed");
 
 async function explain(i) {
   try {
@@ -597,9 +664,9 @@ async function act(kind, i, done) {
   }
 }
 
+// Dark unless you chose light: the inbox sits next to a dark terminal.
 function currentTheme() {
-  const t = document.documentElement.dataset.theme;
-  return t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  return document.documentElement.dataset.theme || "dark";
 }
 
 function setTheme(t) {
@@ -647,6 +714,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "j" || e.key === "ArrowDown") select(xs[Math.min(xs.length - 1, idx + 1)]?.sessionId ?? st.sel);
   else if (e.key === "k" || e.key === "ArrowUp") select(xs[Math.max(0, idx - 1)]?.sessionId ?? st.sel);
   else if (e.key === "g") $("#rescan").click();
+  else if (e.key === "\\") setNav(!navCollapsed());
   else if (e.key === "e") {
     const i = selected();
     if (i && isOpen(i) && !i.explainer && !i.explainRequested) explain(i);
@@ -683,5 +751,13 @@ try {
   else $("#theme").textContent = currentTheme() === "dark" ? "light" : "dark";
 } catch {}
 
-refresh();
+try {
+  if (localStorage.getItem("decisions-nav") === "collapsed") setNav(true);
+} catch {}
+$("#collapse").addEventListener("click", () => setNav(true));
+
+refresh().then(() => {
+  if (st.pendingFocus) followHerdr(st.pendingFocus);
+});
+listen();
 setInterval(refresh, POLL_MS);

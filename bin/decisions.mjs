@@ -2,6 +2,7 @@
 // decisions — the decisions your Claude Code sessions in herdr are waiting on, in a web inbox,
 // and the visual explainers sessions write about them.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, open as openFile, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { HOME, PUBLIC_URL, ROOT } from "../src/config.mjs";
@@ -13,9 +14,10 @@ import { recentContext } from "../src/transcript.mjs";
 const HELP = `decisions — what your herdr Claude sessions are waiting on you to decide
 
   decisions serve               run the web inbox and explainer host (also keeps herdr's sidebar current)
-  decisions open [<id>] [--focused] [--print]
-                                open the inbox in a browser, starting the server if needed
-                                (--focused: at the session herdr has focused; --print: only print the URL)
+  decisions open [<id>] [--focused] [--tab] [--print]
+                                open the inbox in its own window, starting the server if needed; if one
+                                is open already, show the session there (--focused: the session herdr
+                                has focused; --tab: a normal browser tab; --print: only print the URL)
 
   decisions list [--json] [--all] [--cached]
                                 scan sessions and list open decisions
@@ -87,6 +89,42 @@ function printItem(i, full = false) {
   console.log(`\n  Decision id: ${i.decisionId}`);
 }
 
+async function apiPost(path, body) {
+  const token = (await readFile(join(HOME, "token"), "utf8")).trim();
+  const res = await fetch(`${PUBLIC_URL}${path}`, { method: "POST", headers: { "x-decisions-token": token, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(3000) });
+  return res.json();
+}
+
+const CHROME = "/Applications/Google Chrome.app";
+
+// Opens the inbox as a Chrome app window (no tabs, no URL bar). False if Chrome isn't installed.
+function openAppWindow(url) {
+  if (process.platform !== "darwin" || !existsSync(CHROME)) return false;
+  spawn("open", ["-na", CHROME, "--args", `--app=${url}`], { stdio: "ignore", detached: true }).unref();
+  return true;
+}
+
+// Brings the inbox window to the front, through Chrome's own scripting (macOS may ask once to
+// allow it). Best effort: if it isn't allowed, the window still shows the session.
+function raiseInboxWindow() {
+  if (process.platform !== "darwin" || !existsSync(CHROME)) return Promise.resolve();
+  const script = `tell application "Google Chrome"
+  repeat with w in windows
+    if name of w starts with "Decision Inbox" then
+      set index of w to 1
+      activate
+      return
+    end if
+  end repeat
+end tell`;
+  return new Promise((ok) => {
+    const p = spawn("osascript", ["-e", script], { stdio: "ignore" });
+    p.on("exit", ok);
+    p.on("error", ok);
+    setTimeout(ok, 3000);
+  });
+}
+
 async function serverUp() {
   try {
     return (await fetch(`${PUBLIC_URL}/api/health`, { signal: AbortSignal.timeout(800) })).ok;
@@ -119,16 +157,28 @@ const commands = {
 
   async open() {
     await ensureServer();
-    let url = `${PUBLIC_URL}/`;
+    let sessionId = null;
     if (flags.has("--focused")) {
-      const focused = (await herdr.listAgents().catch(() => [])).find((a) => a.focused && a.agent_session?.value);
-      if (focused) url += `#s=${focused.agent_session.value}`;
+      sessionId = (await herdr.listAgents().catch(() => [])).find((a) => a.focused && a.agent_session?.value)?.agent_session.value ?? null;
     } else if (pos[0]) {
-      url += `#s=${(await item(pos[0])).sessionId}`;
+      sessionId = (await item(pos[0])).sessionId;
     }
-    if (!flags.has("--print")) spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).unref();
+    const url = `${PUBLIC_URL}/${sessionId ? `#s=${sessionId}` : ""}`;
+    if (flags.has("--print")) return console.log(url);
+    if (!flags.has("--tab")) {
+      // An inbox window is already open: show the session there and bring it to the front.
+      const { windows } = await apiPost("/api/goto", { sessionId }).catch(() => ({ windows: 0 }));
+      if (windows > 0) {
+        await raiseInboxWindow();
+        return console.log(`shown in the open inbox window${sessionId ? `: ${sessionId}` : ""}`);
+      }
+      // Otherwise a window of its own: Chrome's app mode, without tabs or a URL bar.
+      if (openAppWindow(url)) return console.log(url);
+    }
+    spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).unref();
     console.log(url);
   },
+
 
   async list() {
     let n = 0;

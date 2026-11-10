@@ -262,11 +262,21 @@ export function sidebarText(item) {
   return `${item.status === "blocked" ? "■" : "⚑"} ${item.decision.headline}`;
 }
 
+// Each update makes herdr redraw, so a line is sent only when it changes, and otherwise just
+// often enough to keep it from expiring. A pane's old $decision token (from an earlier version)
+// is cleared once, the first time the pane is seen.
+const REFRESH_MS = SIDEBAR_TTL_MS - 60_000;
+const published = new Map(); // pane → { text, at }
 export async function publish(items) {
+  const now = Date.now();
   await Promise.all(
-    items.map((i) =>
-      Promise.all([herdr.setToken(i.pane, "line", sidebarText(i), SIDEBAR_TTL_MS), herdr.clearToken(i.pane, "decision")]).catch(() => {}),
-    ),
+    items.map((i) => {
+      const text = sidebarText(i);
+      const last = published.get(i.pane);
+      if (last && last.text === text && now - last.at < REFRESH_MS) return null;
+      published.set(i.pane, { text, at: now });
+      return Promise.all([herdr.setToken(i.pane, "line", text, SIDEBAR_TTL_MS), last ? null : herdr.clearToken(i.pane, "decision")]).catch(() => published.delete(i.pane));
+    }),
   );
 }
 
