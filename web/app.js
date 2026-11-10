@@ -10,7 +10,9 @@ const POLL_MS = 10_000;
 // picks: the option chosen per ask, per session. drafts: the reply being written, per session.
 // notes: your own words per decision, as the answer or added to the picked option.
 // unfold: stale decisions you chose to look at anyway.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {} };
+// sent: what you last sent from the inbox, per session. workingSince: when a session was first
+// seen working, for the elapsed timer.
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -57,13 +59,14 @@ const groups = (items) => [
   ["Waiting on you", items.filter((i) => i.inbox === "open" || i.inbox === "error")],
   ["Next step", items.filter((i) => i.inbox === "next")],
   ["Being explained", items.filter((i) => i.inbox === "working" && i.explainRequested)],
-  ["Working", items.filter((i) => i.inbox === "working" && !i.explainRequested)],
+  ["Working", items.filter((i) => (i.inbox === "working" && !i.explainRequested) || (justSent(i) && i.inbox !== "working"))],
   ["Reading", items.filter((i) => i.inbox === "pending")],
   ["Nothing to decide", items.filter((i) => i.inbox === "quiet")],
-  ["Snoozed or dismissed", items.filter((i) => i.inbox === "snoozed" || i.inbox === "dismissed")],
+  ["Snoozed or dismissed", items.filter((i) => (i.inbox === "snoozed" || i.inbox === "dismissed") && !justSent(i))],
 ];
 
 function dotClass(i) {
+  if (justSent(i)) return "working";
   if (i.inbox === "next") return "next";
   if (i.inbox === "working") return "working";
   if (i.inbox !== "open") return "quiet";
@@ -101,7 +104,7 @@ function renderList() {
         h(
           "a",
           { class: `row${i.sessionId === st.sel ? " sel" : ""}`, href: `#s=${i.sessionId}`, title: `${line}\n${where} · ${i.title}`, onclick: (e) => (e.preventDefault(), select(i.sessionId)) },
-          h("span", { class: `glyph ${dotClass(i)}` }, GLYPH[dotClass(i)] ?? "○"),
+          h("span", { class: `glyph ${dotClass(i)}`, "data-spin": dotClass(i) === "working" ? "1" : null }, GLYPH[dotClass(i)] ?? "○"),
           h("span", { class: "head" }, line),
           h("span", { class: "age" }, ago(i.waitingSince)),
           h("span", { class: "sub" }, where, i.explainer ? h("span", { class: "xi" }, " ◆") : null),
@@ -339,8 +342,33 @@ function decisionBlock(i, d, n, total) {
 }
 
 // The decide tab: the situation, then the decisions, then reference material.
+// Working: the session is on it (after your answer, or on its own). A spinner, a rotating word,
+// the time it's been at it, what you sent, and the way on to the next waiting session.
+const isWorking = (i) => (i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i);
+// Right after a send, until the session's last message changes (it may not show as working yet).
+const justSent = (i) => Boolean(st.sent[i.sessionId] && st.sent[i.sessionId].key === i.key && !isExplaining(i));
+const WORDS = ["thinking", "reading", "brewing", "churning", "noodling", "cooking", "herding", "untangling", "chewing on it", "tinkering", "spelunking", "pondering"];
+function workingView(i) {
+  const sent = st.sent[i.sessionId];
+  const since = (st.workingSince[i.sessionId] ??= sent?.at ?? Date.now());
+  const after = ordered().find((x) => isOpen(x) && x.sessionId !== i.sessionId);
+  return h(
+    "div",
+    { class: "working-view" },
+    // Drawn at their current values, so a redraw while it works doesn't reset them.
+    h("div", { class: "work-line" }, h("span", { class: "spin", "data-spin": "1" }, FRAMES[tick % FRAMES.length]), h("span", { class: "word", "data-word": "1" }, currentWord()), h("span", { class: "elapsed", "data-since": String(since) }, elapsedText(since))),
+    h("h1", { class: "plain" }, i.title),
+    h("p", { class: "note" }, sent ? "working on your answer. This page turns into its next decision when it has one." : "working. This page turns into its next decision when it has one."),
+    sent ? h("div", { class: "you-sent" }, h("div", { class: "label" }, "you sent"), h("pre", {}, sent.text)) : null,
+    after
+      ? h("p", { class: "next-up" }, h("span", { class: "dim" }, "next waiting "), h("a", { href: "#", onclick: (e) => (e.preventDefault(), select(after.sessionId)) }, after.decision?.headline ?? after.title), h("kbd", {}, "n"))
+      : h("p", { class: "next-up dim" }, "nothing else is waiting on you"),
+  );
+}
+
 function decideView(i) {
   const d = i.decision;
+  if (isWorking(i)) return workingView(i);
   if (i.inbox === "pending") return h("p", { class: "note" }, h("span", { class: "spinner" }), "reading this session…");
   if (i.inbox === "error") return h("p", { class: "note bad" }, `couldn't read this session: ${i.error}`);
   if (!d) return h("div", { class: "lead" }, h("h1", { class: "plain" }, i.title), h("p", { class: "note" }, i.inbox === "working" ? "working, nothing to decide yet" : "nothing to decide"));
@@ -458,7 +486,7 @@ function crumbs(i) {
   bits.push(i.github ? h("a", { href: `https://github.com/${i.github}`, target: "_blank", rel: "noopener", title: i.github }, repoLabel) : h("span", {}, repoLabel));
   if (i.worktree) bits.push(h("span", { class: "wt", title: "worktree" }, `⎇ ${i.worktree}`));
   if (i.branch && i.branch !== i.worktree) bits.push(i.github ? h("a", { class: "br", href: `https://github.com/${i.github}/tree/${i.branch}`, target: "_blank", rel: "noopener", title: "branch" }, i.branch) : h("span", { class: "br", title: "branch" }, i.branch));
-  bits.push(h("span", { class: "dim" }, i.status === "working" ? "working" : `waiting ${ago(i.waitingSince) || "now"}`));
+  bits.push(h("span", { class: "dim" }, i.status === "working" || justSent(i) ? "working" : `waiting ${ago(i.waitingSince) || "now"}`));
   bits.push(h("span", { class: "dim", title: `session: ${i.title}` }, i.pane));
   const full = [i.github ?? repoLabel, i.worktree && `worktree ${i.worktree}`, i.branch && `branch ${i.branch}`, `pane ${i.pane}`, `session: ${i.title}`].filter(Boolean).join("\n");
   return h("div", { class: "crumbs", title: full }, bits.flatMap((b, n) => (n ? [h("span", { class: "sep" }, "·"), b] : [b])));
@@ -526,7 +554,7 @@ function renderMain() {
     slots.body.className = "body";
     slots.body.replaceChildren(tab === "message" ? messageView(i) : decideView(i));
   }
-  slots.foot.replaceChildren(deciding(i) ? composer(i) : "");
+  slots.foot.replaceChildren(deciding(i) && !isWorking(i) ? composer(i) : "");
   main.scrollTop = scroll;
   renderHerdrNote();
 }
@@ -565,7 +593,13 @@ async function send(i, text) {
     delete st.picks[i.sessionId];
     delete st.drafts[i.sessionId];
     delete st.notes[i.sessionId];
-    next(i);
+    // Stay here: the page shows the session working on what you sent, and turns into its next
+    // decision when it has one. Moving on is yours: herdr's focus, or "next waiting".
+    st.sent[i.sessionId] = { text, at: Date.now(), key: i.key };
+    st.workingSince[i.sessionId] = Date.now();
+    st.herdrOn = null;
+    render();
+    refresh();
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -616,6 +650,23 @@ function renderHerdrNote() {
     bar.querySelector(".tabs"),
   );
 }
+
+// Animation: one ticker updates spinners, rotating words and elapsed timers in place.
+const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+let tick = 0;
+function currentWord() {
+  return WORDS[Math.floor(tick / 30) % WORDS.length];
+}
+function elapsedText(since) {
+  const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+setInterval(() => {
+  tick++;
+  for (const el of document.querySelectorAll("[data-spin]")) el.textContent = FRAMES[tick % FRAMES.length];
+  if (tick % 30 === 0) for (const el of document.querySelectorAll("[data-word]")) el.textContent = currentWord();
+  if (tick % 5 === 0) for (const el of document.querySelectorAll("[data-since]")) el.textContent = elapsedText(Number(el.dataset.since));
+}, 100);
 
 // Live updates from the server: herdr focus, and "the inbox changed" (refresh now).
 function listen() {
@@ -690,6 +741,8 @@ async function refresh() {
     const data = await api("/api/inbox");
     const j = JSON.stringify(data.items);
     st.data = data;
+    // A session that stopped working starts its next elapsed timer from zero.
+    for (const x of data.items) if (x.status !== "working" && !justSent(x)) delete st.workingSince[x.sessionId];
     if (!st.sel || !data.items.some((i) => i.sessionId === st.sel)) {
       const fromHash = location.hash.match(/s=([\w-]+)/)?.[1];
       const pick = data.items.find((i) => i.sessionId === fromHash || i.sessionId?.startsWith(fromHash || "\0")) ?? null;
@@ -728,6 +781,9 @@ document.addEventListener("keydown", (e) => {
       const after = nextUndecided(i);
       document.getElementById(`dec-${after >= 0 ? after : n}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
+  } else if (e.key === "n") {
+    const after = ordered().find((x) => isOpen(x) && x.sessionId !== st.sel);
+    if (after) select(after.sessionId);
   } else if (e.key === "a") {
     const i = selected();
     if (i && deciding(i)) acceptRecommended(i);

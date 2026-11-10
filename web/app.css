@@ -42,7 +42,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .side { background: var(--mantle); border-right: 1px solid var(--surface0); display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; }
 .side-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px 16px; }
 .brand { font-weight: 700; color: var(--lavender); }
-.count { font-size: 11.5px; padding: 0 6px; border-radius: 3px; }
+.count { font-size: 11.5px; padding: 0 6px; border-radius: 3px; white-space: nowrap; }
 .count.warn { color: var(--on-accent); background: var(--yellow); }
 .count.good { color: var(--on-accent); background: var(--green); }
 .side-status { padding: 0 16px 6px; font-size: 11px; color: var(--overlay0); }
@@ -290,3 +290,20 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
   .body { padding: 20px 16px 40px; }
   .decide { gap: 22px; }
 }
+
+/* Working: what's on screen while the session works on your answer. */
+.working-view { display: grid; gap: 14px; max-width: 760px; margin: 8vh auto 0; }
+.work-line { display: flex; align-items: baseline; gap: 12px; font-size: 15px; }
+.work-line .spin { color: var(--mauve); font-size: 20px; width: 1.2em; }
+.work-line .word { color: var(--text); font-weight: 700; animation: shimmer 2.4s ease-in-out infinite; }
+.work-line .word::after { content: "…"; }
+.work-line .elapsed { color: var(--overlay1); font-size: 12px; font-variant-numeric: tabular-nums; }
+@keyframes shimmer { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.working-view h1.plain { font-size: 16px; }
+.you-sent { border-left: 2px solid var(--green); padding: 8px 12px; background: var(--mantle); border-radius: 0 4px 4px 0; }
+.you-sent .label { font-size: 11px; color: var(--overlay1); margin-bottom: 4px; }
+.you-sent pre { margin: 0; font: inherit; font-size: 13px; color: var(--subtext1); white-space: pre-wrap; }
+.next-up { font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; }
+.next-up a { color: var(--lavender); }
+.glyph[data-spin] { color: var(--mauve); }
+@media (prefers-reduced-motion: reduce) { .work-line .word { animation: none; } }
