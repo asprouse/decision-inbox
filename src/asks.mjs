@@ -109,7 +109,7 @@ const FILL = {
   properties: { decisions: { type: "array", items: { type: "object", properties: { id: { type: "string" }, ...DECISION }, required: ["id", ...DECISION_KEYS] } } },
   required: ["decisions"],
 };
-const FILL_PROMPT = `For each open ask below, from an engineer's Claude Code session, write the decision they need to answer it from an inbox without opening the session: a plain question, the options the agent gave (or the real choices, if it gave none) with what each would do and the reply that picks it, the recommended one and why, and the facts that bear on it. Use the message each ask was raised in. Restate what it depends on; define every label.`;
+const FILL_PROMPT = `Write the decision for exactly the ask named in each <ask>, and only that one: a message often raises several asks, and the others have their own entries or are already settled. For each open ask below, from an engineer's Claude Code session, write the decision they need to answer it from an inbox without opening the session: a plain question, the options the agent gave (or the real choices, if it gave none) with what each would do and the reply that picks it, the recommended one and why, and the facts that bear on it. Use the message each ask was raised in. Restate what it depends on; define every label.`;
 
 // A read this big is a build, not a turn's update.
 const LIGHT_FROM_CHARS = 30_000;
@@ -267,8 +267,22 @@ export async function update(sessionId, parts, { log } = {}) {
   if (!matches) list = { v: ASKS_VERSION, firstUuid: parts[0]?.uuid ?? null, count: 0, lastUuid: null, next: 0, cost: 0, asks: [] };
   if (list.count < parts.length) {
     await extend(list, parts, list.count, log, (l) => save(sessionId, l));
+  } else {
+    // No new messages, but an open ask may still need its decision written (after a repair).
+    await fill(list, parts, log, (l) => save(sessionId, l));
   }
   return list;
+}
+
+// You closed an ask from the inbox: done, without a model call. It reopens only if the session
+// raises it again.
+export async function close(sessionId, askId) {
+  const list = await load(sessionId);
+  const a = list?.asks.find((x) => x.id === askId);
+  if (!a) throw new Error(`no ask ${askId}`);
+  a.status = "done";
+  a.closedByYou = new Date().toISOString();
+  await save(sessionId, list);
 }
 
 // Forgets a session's list, so the next update reads the whole conversation again.
@@ -302,6 +316,7 @@ export function toBrief(list, parts) {
   const shown = recent.length ? [...must, ...recent.filter((a) => a.tier !== "must")] : yours;
   const index = new Map(shown.map((a, n) => [a.id, n + 1]));
   const decisions = shown.map((a) => ({
+    askId: a.id,
     title: a.title || a.ask,
     question: a.question || a.ask,
     context: a.context,

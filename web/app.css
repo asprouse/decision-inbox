@@ -309,3 +309,6 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 @media (prefers-reduced-motion: reduce) { .work-line .word { animation: none; } }
 /* Stale while revalidating: the brief shown is from an earlier message. */
 .refreshing { color: var(--peach); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+/* Close one decision's ask, from its header. */
+.close-ask { font: inherit; font-size: 11px; color: var(--overlay0); background: none; border: 0; padding: 0 4px; cursor: pointer; margin-left: auto; order: 9; }
+.close-ask:hover { color: var(--red); }

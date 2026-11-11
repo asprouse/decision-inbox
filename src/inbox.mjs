@@ -280,6 +280,16 @@ export async function reread(item) {
   await saveState(state);
 }
 
+// One decision isn't open (already done, or out of date): close its ask in the list. The brief is
+// rebuilt from the list without a model call.
+export async function closeAsk(item, askId) {
+  await asks.close(item.sessionId, askId);
+  const state = await loadState();
+  const cached = state.cache[item.sessionId];
+  if (cached) state.cache[item.sessionId] = { ...cached, key: `closed:${cached.key}` };
+  await saveState(state);
+}
+
 export async function dismiss(item) {
   const state = await loadState();
   state.dismissed[item.sessionId] = item.key;

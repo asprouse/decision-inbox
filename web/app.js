@@ -292,6 +292,21 @@ function staleFold(i, b, liveCount) {
   );
 }
 
+// Close one decision's ask: it's done or out of date. Your answers to the ones after it move up
+// a place, since the list drops it.
+async function closeAsk(i, d, n) {
+  const shift = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => Number(k) !== n).map(([k, v]) => [Number(k) > n ? Number(k) - 1 : Number(k), v]));
+  try {
+    await api("/api/close-ask", { id: i.sessionId, ask: d.askId });
+    st.picks[i.sessionId] = shift(picksOf(i));
+    st.notes[i.sessionId] = shift(notesOf(i));
+    toast(`closed: ${d.title}`);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 function markAllNA(i) {
   briefOf(i.decision).decisions.forEach((_, n) => {
     if (staleOf(i, n) && !answered(i, n)) {
@@ -334,7 +349,7 @@ function decisionBlock(i, d, n, total, pos = n) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.askId ? h("button", { class: "close-ask", type: "button", title: "Not open any more (done, or out of date): take it off the list", onclick: () => closeAsk(i, d, n) }, "✕ not open") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,

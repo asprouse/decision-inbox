@@ -157,6 +157,7 @@ export async function serve() {
       live.items = await inbox.scan({ classifyNew: false });
       return snapshot();
     },
+    "POST /api/close-ask": async (b) => (await inbox.closeAsk(await act(b), String(b.ask)), rescan(), { ok: true }),
     "POST /api/reread": async (b) => (await inbox.reread(await act(b)), rescan(), { ok: true }),
     "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
     "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
