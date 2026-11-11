@@ -84,7 +84,18 @@ export async function collect() {
   );
 }
 
-// Returns inbox items. `onProgress` is called as classifications finish.
+// Saves one session's brief into the latest state, so dismissals and hides made meanwhile survive.
+let saving = Promise.resolve();
+function saveEntry(sessionId, entry) {
+  saving = saving.then(async () => {
+    const state = await loadState();
+    state.cache[sessionId] = entry;
+    await saveState(state);
+  });
+  return saving;
+}
+
+// Returns inbox items. `onProgress` is called as each session's brief is saved.
 export async function scan({ classifyNew = true, onProgress } = {}) {
   let state = await loadState();
   const sessions = await collect();
@@ -97,7 +108,6 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
   );
 
   if (classifyNew && todo.length) {
-    const fresh = {};
     let i = 0;
     const worker = async () => {
       while (i < todo.length) {
@@ -105,20 +115,18 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
         try {
           const list = await asks.update(s.sessionId, s.parts, { log: (m) => console.log(`${s.title}: ${m}`) });
           const result = withPermission(asks.toBrief(list, s.parts), s.pendingTool);
-          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() };
+          await saveEntry(s.sessionId, { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() });
         } catch (e) {
           // Keep the last good brief to show while it's retried.
           const old = state.cache[s.sessionId];
-          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, error: e.message, prev: old?.result ?? old?.prev, at: new Date().toISOString() };
+          await saveEntry(s.sessionId, { key: s.key, v: CLASSIFY_VERSION, error: e.message, prev: old?.result ?? old?.prev, at: new Date().toISOString() });
         }
-        onProgress?.(s);
+        // Each session is shown as soon as it's done, not after the slowest one in this scan.
+        await onProgress?.(s);
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    // Merge into the latest state, so dismissals made while we were classifying survive.
     state = await loadState();
-    Object.assign(state.cache, fresh);
-    await saveState(state);
   }
 
   const items = sessions.map((s) => toItem(s, state, now));

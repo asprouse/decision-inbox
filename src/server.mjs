@@ -89,7 +89,14 @@ export async function serve() {
     try {
       // Show sessions right away; briefs for changed sessions arrive when classified.
       live.items = await inbox.scan({ classifyNew: false });
-      live.items = await inbox.scan();
+      live.items = await inbox.scan({
+        // A session's new brief goes out when it's ready, not when the slowest session is.
+        onProgress: async () => {
+          live.items = await inbox.scan({ classifyNew: false });
+          await inbox.publish(live.items);
+          broadcast("changed", { scannedAt: new Date().toISOString() });
+        },
+      });
       live.scannedAt = new Date().toISOString();
       live.error = null;
       await inbox.publish(live.items);

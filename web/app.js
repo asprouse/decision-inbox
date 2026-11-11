@@ -839,11 +839,14 @@ async function refresh() {
       st.sel = pick?.sessionId ?? null;
     }
     // Re-render the main pane only when something changed, so typing and iframes aren't reset.
+    // While you type, only the list redraws; the change is drawn on the first refresh after you stop.
     if (j !== lastJson) {
       const typing = document.activeElement?.tagName === "TEXTAREA" && document.activeElement.value.trim();
-      lastJson = j;
       if (typing) renderList();
-      else render();
+      else {
+        lastJson = j;
+        render();
+      }
     } else renderList();
   } catch (e) {
     $("#status").textContent = `server: ${e.message}`;
@@ -907,3 +910,7 @@ refresh().then(() => {
 });
 listen();
 setInterval(refresh, POLL_MS);
+// An update held back while you typed is drawn when you leave the box.
+document.addEventListener("focusout", (e) => {
+  if (e.target.tagName === "TEXTAREA" && st.data && JSON.stringify(st.data.items) !== lastJson) setTimeout(refresh, 0);
+});
