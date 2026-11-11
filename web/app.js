@@ -181,7 +181,9 @@ function briefOf(d) {
     elsewhere: (Array.isArray(d.open_items) ? d.open_items : []).filter((o) => o.status === "other_session" || o.status === "waiting_on_others"),
   };
 }
-const busy = (i) => i.status === "working";
+// Mid-turn: what you send is queued until the turn ends. Not when only background agents run:
+// the turn has ended (herdr still says working), and the session takes a reply at once.
+const busy = (i) => i.status === "working" && !i.backgroundWork;
 const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
 
 // Picks: the option chosen per decision. Notes: your own words for a decision, which are the
@@ -447,7 +449,7 @@ function decideView(i) {
       ...statusLines(i),
       i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
       i.refreshFailed ? h("p", { class: "note bad" }, `couldn't refresh this brief (${i.error}); showing the last one`) : null,
-      partialOpen(i) ? h("p", { class: "refreshing" }, i.status === "working" ? h("span", { class: "spinner" }) : null, `sent ${Object.keys(st.partial[i.sessionId].sent).length}; ${i.status === "working" ? "the session is working on those. Answer the rest when you're ready: it's queued until the session's turn ends." : "answer the rest when you're ready."}`) : null,
+      partialOpen(i) ? h("p", { class: "refreshing" }, busy(i) ? h("span", { class: "spinner" }) : null, `sent ${Object.keys(st.partial[i.sessionId].sent).length}; ${busy(i) ? "the session is working on those. Answer the rest when you're ready: it's queued until the session's turn ends." : "answer the rest when you're ready."}`) : null,
       b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
       b.missing ? h("p", { class: "missing" }, h("span", { class: "bang" }, "!"), h("span", {}, linkify(b.missing, i))) : null,
     ),
@@ -639,7 +641,7 @@ function statusLines(i) {
   const open = (e) => (e.preventDefault(), act("focus", i, "opened in herdr"));
   return [
     i.status === "blocked" && !i.explainPaused ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
-    i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; what you send waits until the session's turn ends") : null,
+    i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; its turn has ended, so what you send runs now") : null,
     i.explainPaused && !i.explainer
       ? h("p", { class: "status paused" }, "! the explainer is paused on a permission prompt in the session · ", h("a", { href: "#", onclick: open }, "open in herdr"))
       : isExplaining(i)
@@ -654,10 +656,11 @@ async function send(i, text) {
   if (!text) return toast("Nothing to send", true);
   if (sending) return;
   sending = true;
-  const queued = busy(i) || partialOpen(i);
+  const queued = busy(i);
   const b = i.decision ? briefOf(i.decision) : null;
   try {
-    await api("/api/send", { id: i.sessionId, text, queue: queued });
+    // The server refuses a send to a working session unless told it's meant; it is here.
+    await api("/api/send", { id: i.sessionId, text, queue: i.status === "working" });
     toast(queued ? `Queued for ${i.title}; it runs when its turn ends` : `Sent to ${i.title}`);
     // Answered some, not all: keep the rest open while the session works on these.
     if (b?.decisions.length) {
