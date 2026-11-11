@@ -284,10 +284,23 @@ export async function reread(item) {
 // without a model call.
 export async function hideAsk(item, askId) {
   await asks.hide(item.sessionId, askId);
+  // Take it out of the brief now. Rebuilding would wait for the next scan, and scans skip a
+  // session while its agent is working.
   const state = await loadState();
   const cached = state.cache[item.sessionId];
-  if (cached) state.cache[item.sessionId] = { ...cached, key: `closed:${cached.key}` };
+  for (const k of ["result", "prev"]) if (cached?.[k]) cached[k] = withoutAsk(cached[k], askId);
   await saveState(state);
+}
+
+function withoutAsk(brief, askId) {
+  const n = (brief.decisions ?? []).findIndex((d) => d.askId === askId);
+  if (n < 0) return brief;
+  return {
+    ...brief,
+    decisions: brief.decisions.filter((_, k) => k !== n),
+    // open_items point at decisions by 1-based index: the hidden one's item is noted, later ones move up.
+    open_items: (brief.open_items ?? []).map((o) => (o.decision === n + 1 ? { ...o, decision: 0, note: "hidden by you until the agent raises it again" } : o.decision > n + 1 ? { ...o, decision: o.decision - 1 } : o)),
+  };
 }
 
 export async function dismiss(item) {
