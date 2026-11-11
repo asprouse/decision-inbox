@@ -3,13 +3,15 @@
 // for a decision the user has to make. The tool does nothing else: Claude Code records the call,
 // brief included, in the session's transcript, and the inbox reads it from there.
 import { createInterface } from "node:readline";
-import { briefProblems, briefSchema } from "./brief-schema.mjs";
+import { BRIEF_RULES, briefProblems, briefSchema } from "./brief-schema.mjs";
 
 const INSTRUCTIONS = `The user runs many Claude Code sessions at once and answers them from a decision inbox, often without opening this session.
 
-Whenever you end a turn waiting on the user to decide, approve, choose or answer something, call request_decision first, then ask in this session as you normally would: the question, the numbered options and what you recommend. The user may answer here or from the inbox, and may have no browser, so this session alone must be enough to decide.
+Whenever you end a turn waiting on the user to decide, approve, choose or answer something, call request_decision first, then ask in this session as you normally would: the question, the numbered options and what you recommend. The user may answer here or from the inbox, and may have no browser, so this session alone must be enough to decide. Before filing, check the current state of the PRs you're asking about (gh pr view), so you don't ask about one that has already merged or closed.
 
-The user answers from the brief alone and remembers none of this session, so make each decision answerable on its own: one decision per independent choice (a bundle like "go with my answers to Q1-Q3 and start the agent?" is several decisions), each with its context, every label defined where it's used, the facts and people's views that bear on it, and what each option would do. Before filing, check the current state of the PRs you're asking about (gh pr view), so you don't ask about one that has already merged or closed. Make one call per turn, covering everything you're waiting on.`;
+The user answers from the brief alone and remembers none of this session, so make every decision answerable on its own. Make one call per turn, covering everything still waiting on the user, not only this turn's question.
+
+${BRIEF_RULES}`;
 
 const TOOL = {
   name: "request_decision",

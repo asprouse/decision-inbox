@@ -31,7 +31,7 @@ async function exists(p) {
 // only from where the last read stopped. Entries are kept slim: just the fields used here.
 const cache = new Map(); // path → { offset, entries, title, branch }
 
-async function readEntries(path) {
+export async function readEntries(path) {
   const st = await stat(path);
   let c = cache.get(path);
   if (!c || st.size < c.offset) c = { offset: 0, entries: [], title: null, branch: null };
@@ -201,6 +201,7 @@ export async function lastTurn(sessionId, cwd) {
     title,
     branch,
     history: conversation(entries.slice(0, end)),
+    parts: conversationParts(entries.slice(0, end)),
     prompt: promptIdx >= 0 ? promptText(entries[promptIdx]) : null,
     said,
     pendingAsk: pendingToolAsk(turn),
@@ -227,6 +228,21 @@ function finalMessage(turn) {
     }
   }
   return parts.join("\n\n");
+}
+
+// The conversation as messages, each with the uuid of the entry it came from: what the list of
+// open asks is built from, a few new messages at a time.
+export function conversationParts(entries) {
+  const parts = [];
+  for (const e of entries) {
+    const p = promptText(e);
+    if (p && !isExplainPrompt(p)) parts.push({ uuid: e.uuid, who: "engineer", text: p });
+    // Questions asked with a widget (AskUserQuestion, a plan to approve) are asks too.
+    const widgets = e.type === "assistant" && !e.isSidechain && Array.isArray(e.message?.content) ? e.message.content.filter((b) => b.type === "tool_use" && ["AskUserQuestion", "ExitPlanMode"].includes(b.name)) : [];
+    const a = [assistantText(e), ...widgets.map((b) => `[asks with a ${b.name} widget] ${JSON.stringify(b.input).slice(0, 4000)}`)].filter(Boolean).join("\n");
+    if (a) parts.push({ uuid: e.uuid, who: "agent", text: a });
+  }
+  return parts;
 }
 
 // The whole conversation as plain text: your prompts and the agent's replies, without tool

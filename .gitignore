@@ -1,1 +1,4 @@
 node_modules/
+eval/fixtures/
+eval/results/
+eval/*.log

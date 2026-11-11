@@ -1,29 +1,46 @@
 // Reads a session and, if it's waiting on the engineer, writes the decision as a brief they
 // can act on without opening the session. Runs headless Claude Code, so it uses your login.
 import { spawn } from "node:child_process";
-import { briefSchema } from "../plugin/mcp/brief-schema.mjs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./config.mjs";
+import { BRIEF_RULES, briefSchema } from "../plugin/mcp/brief-schema.mjs";
 
 // Writing a self-contained brief from a long session needs more than a small model.
 const MODEL = process.env.DECISIONS_MODEL || "sonnet";
+// Not low: at low effort the model sometimes skips thinking and briefs only the latest message.
+const EFFORT = process.env.DECISIONS_EFFORT || "medium";
 
 const SCHEMA = briefSchema(["decision", "approval", "question", "review", "next_step", "fyi", "none"]);
 
-const INSTRUCTIONS = `You triage an engineer's many parallel Claude Code sessions. The inbox exists to keep every session moving: for the session below, find what the engineer has to decide, approve or answer, or, when the agent didn't ask, the obvious next step that moves the work forward.
+export const INSTRUCTIONS = `You triage an engineer's many parallel Claude Code sessions. The inbox exists to keep every session moving: for the session below, find what's waiting on the engineer (the user) and write it as a brief they can act on without opening the session. They remember none of it, so every decision must be answerable from the brief alone.
 
-The engineer answers from the inbox without opening the session and remembers none of it. They read your brief, not the transcript, so every decision must be answerable from the brief alone:
-- Split what's being asked into decisions, one per independent choice, in the order the session raises them. A bundled ask ("go with my answers to Q1-Q3, add the CI job, and start a new agent?") is several decisions. When it refers to questions or proposals from earlier in the session (Q1-Q3, "my answers", "option b"), find them in the history and make each its own decision with its real options.
-- Each decision carries its own context: what it is, why it needs deciding, and every label defined in place. Put the facts that bear on that choice (people's views in their own words, numbers, risks) with it, not elsewhere.
-- Options say what would happen. Mark the one the agent recommended, with its reason.
-- Refer to the agent as "the agent" and the engineer as "you". Facts come from the conversation; what it doesn't settle goes in missing.
+${BRIEF_RULES}
 
-Other rules:
-- A session that reports progress or says it's done usually still has a next move: a PR to merge or review, the next planned task to start, a result to check. That's next_step, with that move as one decision. Use fyi only when nothing at all is left to do.
+Also:
+- Refer to the agent as "the agent" and the engineer as "you". Facts come from the conversation.
+- A session that reports progress or says it's done usually still has a next move: a PR to merge or review, the next planned task to start, a result to check. That's next_step, with that move as a decision. Use fyi only when nothing at all is left to do.
 - If background agents are still running and the conversation names something the engineer can do meanwhile, that's the next_step.
-- An offered optional next step ("Want me to...?") is a low-urgency decision.
-- The current GitHub state, when given, is newer than the conversation. Drop decisions it has made moot (merging or reviewing a PR that has since merged or closed) and don't present them as open.
+- The current GitHub state, when given, is newer than the conversation. Drop decisions it has made moot (merging or reviewing a PR that has since merged or closed).
 - If the session is stopped on a permission prompt, the decision is whether to let it run that tool call: what it would do and why. The engineer answers it in the session.`;
 
-export function classify(session) {
+// What counts as a decision, in the engineer's own words: written from their calibration answers.
+const RULE = (() => {
+  try {
+    return readFileSync(join(ROOT, "eval", "rule.md"), "utf8");
+  } catch {
+    return "";
+  }
+})();
+
+// The live instructions: the brief is written from the list of open asks (see asks.mjs), under
+// the engineer's rule. Asks the rule never shows stay out of the decisions.
+export const LIST_INSTRUCTIONS = `${INSTRUCTIONS}
+
+You're also given a list of every open ask found in the whole session, each with how many of the engineer's messages have gone by since it was raised. Check each against the conversation. Every ask still waiting on the engineer that the rule below says to show needs its own decision, whether it was raised in the last message or long before; restate the details it depends on, since the engineer won't remember them. Asks the rule says never to show go in open_items only, never as decisions. Asks marked expired go after all the others, or into open_items alone if the decisions are already many.
+${RULE ? `\nThe engineer wrote their own rule for what belongs in their inbox. Where it differs from the above, it wins.\n\n<rule>\n${RULE}\n</rule>` : ""}`;
+
+export function classify(session, { instructions = session.ledger ? LIST_INSTRUCTIONS : INSTRUCTIONS } = {}) {
   const body = [
     `Session title: ${session.title ?? "(none)"}`,
     `Repo: ${session.cwd}${session.branch ? ` (branch ${session.branch})` : ""}`,
@@ -32,6 +49,7 @@ export function classify(session) {
     session.said ? `\n## The agent's last message (the current ask)\n\n${clip(session.said, 12000, true)}` : "",
     session.pendingAsk ? `\nThe agent is showing a ${session.pendingAsk.tool} widget:\n${JSON.stringify(session.pendingAsk.input).slice(0, 4000)}` : "",
     session.pendingTool ? `\nThe session is stopped on a permission prompt in the terminal, asking to run ${session.pendingTool.tool}:\n${JSON.stringify(session.pendingTool.input).slice(0, 3000)}` : "",
+    session.ledger ? `\n## Every open ask in the session, from a first read (check each against the conversation)\n${session.ledger}` : "",
     session.yourMove ? `\nThe agent's turn has ended; background agents it started are still running.` : "",
     session.prStates && Object.keys(session.prStates).length
       ? `\n## Current GitHub state of the PRs and issues mentioned (live, newer than the conversation)\n${Object.entries(session.prStates)
@@ -44,7 +62,7 @@ export function classify(session) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       "claude",
-      ["-p", "--model", MODEL, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), INSTRUCTIONS],
+      ["-p", "--model", MODEL, "--effort", EFFORT, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), instructions],
       { stdio: ["pipe", "pipe", "pipe"], cwd: process.env.TMPDIR || "/tmp", env: loginOnlyEnv() },
     );
     let out = "";
@@ -56,7 +74,7 @@ export function classify(session) {
       try {
         const res = JSON.parse(out);
         if (res.is_error || !res.structured_output) throw new Error(res.result || "no structured output");
-        resolve(res.structured_output);
+        resolve(Object.defineProperty(res.structured_output, "_run", { value: { cost: res.total_cost_usd, secs: res.duration_ms / 1000 } }));
       } catch (e) {
         reject(new Error(`classify failed (exit ${code}): ${e.message} ${err.slice(0, 300)}`));
       }

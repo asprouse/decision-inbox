@@ -178,6 +178,7 @@ function briefOf(d) {
     background: Array.isArray(d.background) ? d.background : [],
     missing: d.missing ?? "",
     terms: Array.isArray(d.terms) ? d.terms : [],
+    elsewhere: (Array.isArray(d.open_items) ? d.open_items : []).filter((o) => o.status === "other_session" || o.status === "waiting_on_others"),
   };
 }
 const busy = (i) => i.status === "working";
@@ -231,7 +232,7 @@ function answeredCount(i) {
 // Your own words for one decision. Typing updates the reply and the progress in place, without a
 // full redraw, so the box keeps focus.
 function noteBox(i, d, n) {
-  const ta = h("textarea", { rows: 1, class: "note", placeholder: picksOf(i)[n] === undefined ? "or answer in your own words…" : "add to that answer…", disabled: i.status === "blocked" });
+  const ta = h("textarea", { rows: 1, class: "note", placeholder: picksOf(i)[n] === undefined ? "or answer in your own words…" : "add to that answer…", disabled: i.status === "blocked" || i.refreshing });
   ta.value = notesOf(i)[n] ?? "";
   const fit = () => {
     ta.style.height = "auto";
@@ -315,7 +316,7 @@ function decisionBlock(i, d, n, total) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -328,7 +329,7 @@ function decisionBlock(i, d, n, total) {
           {},
           h(
             "button",
-            { type: "button", class: `opt${d.recommended === k + 1 ? " rec" : ""}${picks[n] === k ? " picked" : ""}`, disabled: i.status === "blocked", title: `sends: ${o.reply}`, onclick: () => pick(i, n, k) },
+            { type: "button", class: `opt${d.recommended === k + 1 ? " rec" : ""}${picks[n] === k ? " picked" : ""}`, disabled: i.status === "blocked" || i.refreshing, title: `sends: ${o.reply}`, onclick: () => pick(i, n, k) },
             h("span", { class: "key" }, current ? k + 1 : picks[n] === k ? "✓" : "·"),
             h("span", { class: "label" }, o.label, d.recommended === k + 1 ? h("span", { class: "tag" }, "recommended") : null),
             o.consequence ? h("span", { class: "effect" }, linkify(o.consequence, i)) : null,
@@ -383,8 +384,10 @@ function decideView(i) {
     h(
       "header",
       { class: "lead" },
-      h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), h("span", { class: "dim", title: b.source === "session" ? "The session filed this brief itself" : "Summarized from the session's transcript" }, b.source === "session" ? "brief from the session" : "summarized from the transcript")),
+      h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), h("span", { class: "dim", title: b.source === "session" ? "The session filed this brief itself" : "Summarized from the session's transcript" }, b.source === "session" ? "brief from the session" : b.source === "list" ? "from the session's open asks" : "summarized from the transcript")),
       ...statusLines(i),
+      i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading the whole session…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
+      i.refreshFailed ? h("p", { class: "note bad" }, `couldn't refresh this brief (${i.error}); showing the last one`) : null,
       b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
       b.missing ? h("p", { class: "missing" }, h("span", { class: "bang" }, "!"), h("span", {}, linkify(b.missing, i))) : null,
     ),
@@ -404,6 +407,9 @@ function decideView(i) {
 // Reference, below the decisions: what helps but isn't about one decision.
 function referenceBlock(i, b) {
   const parts = [
+    b.elsewhere.length
+      ? h("section", {}, h("h3", {}, "open, but not on you"), h("ul", {}, b.elsewhere.map((o) => h("li", {}, linkify(o.item, i), o.note ? h("span", { class: "dim" }, ` · ${o.status === "other_session" ? "in " : "waiting on "}${o.note}`) : null))))
+      : null,
     b.background.length ? h("section", {}, h("h3", {}, "background"), h("ul", {}, b.background.map((x) => h("li", {}, linkify(x, i))))) : null,
     b.terms.length ? h("section", {}, h("h3", {}, "terms"), h("dl", {}, b.terms.flatMap((t) => [h("dt", {}, linkify(t.term, i)), h("dd", {}, linkify(t.meaning, i))]))) : null,
     i.message ? h("section", {}, h("h3", {}, "the session's message"), h("a", { href: "#", onclick: (e) => (e.preventDefault(), (st.tab = "message"), render()) }, "read it as written →")) : null,
@@ -456,7 +462,9 @@ function composer(i) {
   const total = b?.decisions.length ?? 0;
   const decided = total ? answeredCount(i) : 0;
   const blocked = i.status === "blocked";
-  const ta = h("textarea", { rows: 1, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵", disabled: blocked });
+  // While the brief is being rewritten its questions may already be out of date, so replies wait.
+  const hold = blocked || i.refreshing;
+  const ta = h("textarea", { rows: 1, disabled: hold, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : i.refreshing ? "updating the brief… reply here when it's done, or in herdr now" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵" });
   ta.value = st.drafts[i.sessionId] ?? "";
   const fit = () => {
     ta.style.height = "auto";
@@ -476,7 +484,7 @@ function composer(i) {
     total > 1 ? h("span", { class: `progress${decided === total ? " all" : ""}` }, `${decided}/${total}`) : null,
     h("span", { class: "prompt" }, "❯"),
     ta,
-    h("button", { class: "btn primary", type: "button", disabled: blocked, onclick: () => send(i, ta.value.trim()) }, busy(i) ? "queue" : "send"),
+    h("button", { class: "btn primary", type: "button", disabled: hold, onclick: () => send(i, ta.value.trim()) }, busy(i) ? "queue" : "send"),
   );
 }
 
@@ -532,6 +540,7 @@ function renderMain() {
       "div",
       { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => act("reread", i, "re-reading the whole session"), title: "Read the whole session again from scratch (the only full read; updates otherwise read new messages)" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new"), title: "Dismiss until the session says something new" }, h("span", { class: "ico" }, "✕"), h("span", { class: "lbl" }, "dismiss")),
     ),
@@ -622,7 +631,9 @@ function next(answered) {
 function midAnswer() {
   const id = st.sel;
   if (!id) return false;
-  if (document.activeElement?.tagName === "TEXTAREA") return true;
+  // Typing counts, but a focused empty box doesn't: one usually keeps focus in the app window.
+  const el = document.activeElement;
+  if (el?.tagName === "TEXTAREA" && el.value.trim()) return true;
   const picks = Object.values(st.picks[id] ?? {}).some((v) => v !== undefined);
   const notes = Object.values(st.notes[id] ?? {}).some((v) => v?.trim());
   return picks || notes || Boolean(st.drafts[id]?.trim());
@@ -637,6 +648,7 @@ function followHerdr(sessionId) {
     return renderHerdrNote();
   }
   st.herdrOn = null;
+  if (document.activeElement?.tagName === "TEXTAREA") document.activeElement.blur();
   select(sessionId);
 }
 // "herdr is on X · go there", in the bar, while you finish the answer you're on.
@@ -677,6 +689,12 @@ function listen() {
     else st.pendingFocus = sessionId;
   });
   es.addEventListener("changed", () => refresh());
+  // The server restarted (likely with new code): reload, unless you're mid-answer.
+  es.addEventListener("hello", (e) => {
+    const { boot } = JSON.parse(e.data);
+    if (st.boot && st.boot !== boot && !midAnswer()) location.reload();
+    st.boot = boot;
+  });
   // decisions open (ctrl+b d in herdr) asking this window to show a session.
   es.addEventListener("goto", (e) => {
     const { sessionId } = JSON.parse(e.data);
@@ -709,7 +727,7 @@ async function act(kind, i, done) {
   try {
     await api(`/api/${kind}`, { id: i.sessionId });
     toast(done);
-    if (kind !== "focus") next(i);
+    if (kind !== "focus" && kind !== "reread") next(i);
   } catch (e) {
     toast(e.message, true);
   }
@@ -750,7 +768,7 @@ async function refresh() {
     }
     // Re-render the main pane only when something changed, so typing and iframes aren't reset.
     if (j !== lastJson) {
-      const typing = document.activeElement?.tagName === "TEXTAREA";
+      const typing = document.activeElement?.tagName === "TEXTAREA" && document.activeElement.value.trim();
       lastJson = j;
       if (typing) renderList();
       else render();

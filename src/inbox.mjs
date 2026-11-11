@@ -1,21 +1,22 @@
 // The inbox: every herdr agent, with the decision it's waiting on (if any).
-// Classifications are cached by the session's last message, so only changed sessions cost a model call.
+// Each session's decisions come from its list of open asks (asks.mjs), updated from new messages
+// only and cached by the session's last message, so a turn costs one small model call.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { HOME, ROOT } from "./config.mjs";
 import * as herdr from "./herdr.mjs";
-import { classify } from "./classify.mjs";
 import { gitInfo } from "./git.mjs";
 import * as github from "./github.mjs";
 import { lastTurn } from "./transcript.mjs";
+import * as asks from "./asks.mjs";
 
 export { ROOT };
 const STATE_DIR = HOME;
 const STATE_FILE = join(STATE_DIR, "state.json");
 const CONCURRENCY = 4;
 // Bump when the classification schema changes, so cached results are redone.
-const CLASSIFY_VERSION = 10;
+const CLASSIFY_VERSION = 13;
 
 export async function loadState() {
   try {
@@ -65,6 +66,7 @@ export async function collect() {
         worktree: g?.worktree ?? null,
         prompt: turn?.prompt,
         history: turn?.history,
+        parts: turn?.parts ?? [],
         brief: turn?.brief,
         said: turn?.said,
         pendingAsk: turn?.pendingAsk,
@@ -100,12 +102,13 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
       while (i < todo.length) {
         const s = todo[i++];
         try {
-          const refs = github.refsIn(`${s.said ?? ""}\n${(s.history ?? "").slice(-20_000)}`, s.github);
-          s.prStates = refs.length ? await github.states(refs).catch(() => null) : null;
-          const result = await classify(s);
+          const list = await asks.update(s.sessionId, s.parts, { log: (m) => console.log(`${s.title}: ${m}`) });
+          const result = withPermission(asks.toBrief(list, s.parts), s.pendingTool);
           fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() };
         } catch (e) {
-          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, error: e.message, at: new Date().toISOString() };
+          // Keep the last good brief to show while it's retried.
+          const old = state.cache[s.sessionId];
+          fresh[s.sessionId] = { key: s.key, v: CLASSIFY_VERSION, error: e.message, prev: old?.result ?? old?.prev, at: new Date().toISOString() };
         }
         onProgress?.(s);
       }
@@ -120,6 +123,25 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
   const items = sessions.map((s) => toItem(s, state, now));
   await markStale(items).catch((e) => console.error(`stale check: ${e.message}`));
   return items.sort(byPriority);
+}
+
+// A session stopped on a permission prompt is waiting on that first. It's answered in the
+// session, so the decision says what the tool call would do; no model call needed.
+function withPermission(brief, tool) {
+  if (!tool) return brief;
+  const input = typeof tool.input === "string" ? tool.input : JSON.stringify(tool.input ?? {}, null, 1);
+  const decision = {
+    title: "Permission prompt",
+    question: `Let the session run ${tool.tool}?`,
+    context: `The session is stopped on a permission prompt in the terminal. It wants to run ${tool.tool} with: ${input.slice(0, 1500)}`,
+    facts: [],
+    options: [],
+    recommended: 0,
+    reason: "",
+    quote: "",
+    refs: [],
+  };
+  return { ...brief, kind: "approval", headline: `Permission: ${tool.tool}`, decisions: [decision, ...brief.decisions], open_items: brief.open_items.map((x) => (x.decision ? { ...x, decision: x.decision + 1 } : x)) };
 }
 
 // The actionable text of each decision: its question and options, whatever the brief's format.
@@ -164,11 +186,15 @@ function toItem(s, state, now) {
   // A brief the session filed itself beats a summary written from outside.
   const cached = s.brief ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : state.cache[s.sessionId];
   const fresh = isCurrent(cached, s);
-  const decision = fresh ? cached.result : null;
+  // Stale while revalidating: until the new brief is written, show the last one, marked as
+  // being from before the latest message.
+  const prev = !fresh && !s.brief ? cached?.result ?? cached?.prev ?? null : null;
+  // A failed refresh keeps showing the last good brief too.
+  const decision = fresh ? cached.result ?? cached.prev ?? null : prev;
   let inbox;
   if (s.status === "working" && !s.yourMove) inbox = "working";
-  else if (!fresh) inbox = "pending"; // not classified yet
-  else if (cached.error) inbox = "error";
+  else if (!fresh && !prev) inbox = "pending"; // never read yet
+  else if (fresh && cached.error && !cached.prev) inbox = "error";
   else if (state.dismissed[s.sessionId] === s.key) inbox = "dismissed";
   else if (state.snoozed[s.sessionId] && Date.parse(state.snoozed[s.sessionId]) > now) inbox = "snoozed";
   else if (["fyi", "none"].includes(decision.kind)) inbox = "quiet";
@@ -197,6 +223,11 @@ function toItem(s, state, now) {
     key: s.key,
     inbox,
     decision,
+    // The brief shown is from an earlier message: a new one is being written, or writing it failed.
+    refreshing: !fresh && Boolean(prev) && inbox !== "working",
+    // Why: a newer message, or only new summarizing rules for the same message.
+    refreshReason: cached?.key?.startsWith("reread:") ? "reread" : cached?.key === s.key ? "rules" : "message",
+    refreshFailed: fresh && Boolean(cached.error && cached.prev),
     error: fresh ? cached.error : undefined,
   };
 }
@@ -233,6 +264,16 @@ export async function requestExplain(item) {
   // Plain words rather than /decisions:explain, so sessions started before the plugin can follow it too.
   await herdr.prompt(item.pane, `[decision-inbox explain ${item.decisionId}] Write a visual explainer for the decision you're waiting on me for: use the decisions:explain skill if you have it, or run \`${join(ROOT, "bin", "decisions.mjs")} explainer guide\` and follow it. Decision branch, decision id ${item.decisionId}.`);
   state.explaining = { ...(state.explaining || {}), [item.sessionId]: { key: item.key, at: new Date().toISOString() } };
+  await saveState(state);
+}
+
+// Read the session's whole conversation again, from scratch. The only full read; everything
+// else reads new messages. The current decisions stay up until the new ones are ready.
+export async function reread(item) {
+  await asks.reset(item.sessionId);
+  const state = await loadState();
+  const cached = state.cache[item.sessionId];
+  if (cached) state.cache[item.sessionId] = { ...cached, key: `reread:${cached.key}` };
   await saveState(state);
 }
 

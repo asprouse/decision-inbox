@@ -108,11 +108,11 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .menu { list-style: none; padding: 12px 0 0; display: grid; gap: 2px; margin-top: 8px; border-top: 1px solid var(--surface0); }
 .opt { width: 100%; display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; row-gap: 2px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; padding: 9px 12px 9px 10px; cursor: pointer; }
 .opt:hover, .opt:focus-visible { background: var(--surface0); border-left-color: var(--lavender); outline: none; }
-.opt.rec { border-left-color: var(--green); }
+/* Recommended: a yellow ★ tag and key, no bar. Picked: a filled row with a solid green bar. */
 .opt .key { grid-row: span 3; color: var(--overlay1); font-weight: 700; }
-.opt.rec .key { color: var(--green); }
+.opt.rec .key { color: var(--yellow); }
 .opt .label { font-size: 14px; font-weight: 700; color: var(--text); display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
-.opt .tag { font-size: 11px; font-weight: 400; color: var(--green); }
+.opt .tag { font-size: 11px; font-weight: 400; color: var(--yellow); }
 .opt .tag::before { content: "★ "; }
 .opt .effect { font-size: 12.5px; line-height: 1.55; color: var(--subtext0); }
 .opt .sends { font-size: 11.5px; color: var(--overlay1); max-height: 0; overflow: hidden; opacity: 0; transition: opacity 120ms; }
@@ -142,7 +142,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .answer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 20px; background: var(--mantle); border-top: 1px solid var(--surface0); }
 .chip { font: inherit; font-size: 12px; color: var(--text); background: var(--surface0); border: 0; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
 .chip:hover { background: var(--surface1); }
-.chip.rec { box-shadow: inset 0 0 0 1px var(--green); }
+.chip.rec { box-shadow: inset 0 0 0 1px var(--yellow); }
 .chip .key { color: var(--overlay1); margin-right: 6px; font-weight: 700; }
 .answer .reply { flex: 1 1 320px; margin: 0; padding: 4px 8px; }
 
@@ -197,7 +197,7 @@ h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
 .dec .opt .label { font-size: 13.5px; }
 .dec .opt .effect { font-size: 12.5px; }
 .dec.done:not(:hover) .opt:not(.picked) { opacity: 0.55; }
-.opt.picked { background: var(--surface0); border-left-color: var(--green); }
+.opt.picked { background: var(--surface1); border-left: 3px solid var(--green); }
 .opt.picked .key { color: var(--green); }
 .dec .why { font-size: 12px; padding-left: 10px; }
 
@@ -307,3 +307,5 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .next-up a { color: var(--lavender); }
 .glyph[data-spin] { color: var(--mauve); }
 @media (prefers-reduced-motion: reduce) { .work-line .word { animation: none; } }
+/* Stale while revalidating: the brief shown is from an earlier message. */
+.refreshing { color: var(--peach); font-size: 12px; display: flex; gap: 6px; align-items: center; }

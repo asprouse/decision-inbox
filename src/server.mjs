@@ -10,6 +10,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { HOME, HOST, PORT, PUBLIC_URL, ROOT } from "./config.mjs";
+import * as calibrate from "./calibrate.mjs";
 import * as explainers from "./explainers.mjs";
 import * as herdr from "./herdr.mjs";
 import { herdrEvents } from "./herdr-events.mjs";
@@ -72,6 +73,7 @@ export async function serve() {
   // Browsers listening on /api/events: told when you focus a session in herdr, and when the
   // inbox changed (so they refresh at once instead of waiting for their next poll).
   const clients = new Set();
+  const BOOT = `${process.pid}-${Date.now()}`;
   const broadcast = (event, data) => {
     for (const res of clients) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
@@ -155,6 +157,7 @@ export async function serve() {
       live.items = await inbox.scan({ classifyNew: false });
       return snapshot();
     },
+    "POST /api/reread": async (b) => (await inbox.reread(await act(b)), rescan(), { ok: true }),
     "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
     "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
     // Shows a session in the inbox windows that are already open. The CLI uses the count to
@@ -163,6 +166,12 @@ export async function serve() {
       broadcast("goto", { sessionId: b.sessionId ?? null });
       return { windows: clients.size };
     },
+    // The answer key: fixtures with their drafts, and saving what you reviewed.
+    "GET /api/eval": async () => calibrate.state(),
+    "GET /api/eval/missed": async () => calibrate.missedState(),
+    "POST /api/eval/answer": async (b) => ({ answers: await calibrate.saveAnswer(b.ref, b.answer, b.note) }),
+    "POST /api/eval/rule": async () => ({ rule: await calibrate.draftRule() }),
+    "POST /api/eval/rule/save": async (b) => ({ rule: await calibrate.saveRule(b.rule ?? "") }),
     "POST /api/focus": async (b) => (await herdr.focus((await act(b)).pane), { ok: true }),
   };
 
@@ -177,6 +186,8 @@ export async function serve() {
       if (path === "/api/events") {
         if (url.searchParams.get("token") !== token) return json(res, 403, { error: "missing or wrong token" });
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        // Which server this is: a page that sees a new one reloads, so it never runs an old copy.
+        res.write(`event: hello\ndata: ${JSON.stringify({ boot: BOOT })}\n\n`);
         res.write(`event: focus\ndata: ${JSON.stringify(focusEvent())}\n\n`);
         clients.add(res);
         const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
@@ -192,6 +203,11 @@ export async function serve() {
         if (!handler) return json(res, 404, { error: "no such endpoint" });
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         return json(res, 200, await handler(body));
+      }
+
+      if (path === "/eval" || path === "/eval/") {
+        const html = (await readFile(join(ROOT, "web", "eval.html"), "utf8")).replace("{{token}}", token);
+        return send(res, 200, TYPES[".html"], html, { "cache-control": "no-store" });
       }
 
       if (path === "/" || path === "/index.html") {

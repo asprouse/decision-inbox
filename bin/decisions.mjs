@@ -31,6 +31,12 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
   decisions walk                open the walkthrough agent in herdr's "Decisions" workspace
   decisions log                 what you've decided and sent
 
+  decisions eval snapshot <session…>
+                                freeze sessions as answer-key fixtures (eval/fixtures/, not in git)
+  decisions eval key [fixture…] build the key with the strongest model: three readings plus the
+                                existing draft, merged; disagreements flagged for you to settle
+  decisions eval list           fixtures, with their drafts and reviewed keys
+
   decisions explainer new "<title>" [--decision <id>] [--eyebrow <text>]
                                 start an explainer page; prints its file and URL
   decisions explainer guide     how to write an explainer (the explain skill's steps)
@@ -106,22 +112,27 @@ function openAppWindow(url) {
 
 // Brings the inbox window to the front, through Chrome's own scripting (macOS may ask once to
 // allow it). Best effort: if it isn't allowed, the window still shows the session.
+// Brings the inbox window to the front; resolves true if there was one. Matches anywhere in the
+// name, since tools that drive a tab prefix its title (a browser harness adds "🐴 ").
 function raiseInboxWindow() {
-  if (process.platform !== "darwin" || !existsSync(CHROME)) return Promise.resolve();
+  if (process.platform !== "darwin" || !existsSync(CHROME)) return Promise.resolve(true);
   const script = `tell application "Google Chrome"
   repeat with w in windows
-    if name of w starts with "Decision Inbox" then
+    if name of w contains "Decision Inbox" then
       set index of w to 1
       activate
-      return
+      return "raised"
     end if
   end repeat
+  return "none"
 end tell`;
   return new Promise((ok) => {
-    const p = spawn("osascript", ["-e", script], { stdio: "ignore" });
-    p.on("exit", ok);
-    p.on("error", ok);
-    setTimeout(ok, 3000);
+    let out = "";
+    const p = spawn("osascript", ["-e", script], { stdio: ["ignore", "pipe", "ignore"] });
+    p.stdout.on("data", (d) => (out += d));
+    p.on("exit", () => ok(out.trim() !== "none"));
+    p.on("error", () => ok(true));
+    setTimeout(() => ok(true), 3000);
   });
 }
 
@@ -168,10 +179,8 @@ const commands = {
     if (!flags.has("--tab")) {
       // An inbox window is already open: show the session there and bring it to the front.
       const { windows } = await apiPost("/api/goto", { sessionId }).catch(() => ({ windows: 0 }));
-      if (windows > 0) {
-        await raiseInboxWindow();
-        return console.log(`shown in the open inbox window${sessionId ? `: ${sessionId}` : ""}`);
-      }
+      // Only if one came to the front: a page open somewhere you can't see doesn't count.
+      if (windows > 0 && (await raiseInboxWindow())) return console.log(`shown in the open inbox window${sessionId ? `: ${sessionId}` : ""}`);
       // Otherwise a window of its own: Chrome's app mode, without tabs or a URL bar.
       if (openAppWindow(url)) return console.log(url);
     }
@@ -241,6 +250,50 @@ const commands = {
   async log() {
     const { log = [] } = await inbox.loadState();
     for (const e of log.slice(-30)) console.log(`${e.at.slice(0, 16).replace("T", " ")}  ${e.title}\n  Q: ${e.question}\n  → ${e.sent}\n`);
+  },
+
+  async eval() {
+    const sub = pos.shift();
+    const ev = await import("../src/evalset.mjs");
+    if (sub === "snapshot") {
+      if (!pos.length) die("give the sessions to freeze, e.g. decisions eval snapshot w4:p1 w5:p1");
+      for (const x of await ev.snapshot(pos)) console.log(`${x.name}  (${x.historyChars} chars)\n  ${x.dir}`);
+    } else if (sub === "list") {
+      for (const f of await ev.list()) console.log(`${f.name}  draft: ${f.draft ? f.draft.items.length + " items" : "none"}  key: ${f.reviewed ? f.key.items.length + " items, reviewed" : "not reviewed"}`);
+    } else if (sub === "key") {
+      // The strongest model's key: three readings plus the existing draft, merged and flagged.
+      const { buildKey, KEY_MODEL } = await import("../src/evalkey.mjs");
+      const names = pos.length ? pos : (await ev.list()).map((f) => f.name);
+      for (const name of names) {
+        console.log(`${name} (${KEY_MODEL})`);
+        const k = await buildKey(name);
+        const flagged = k.items.filter((x) => x.flags.length).length;
+        console.log(`  → ${k.items.length} items, ${k.items.length - flagged} agreed by all, ${flagged} flagged for you, $${k.cost.toFixed(2)}`);
+      }
+    } else if (sub === "run") {
+      const { run } = await import("../src/evalrun.mjs");
+      const { stamp, results } = await run({ only: pos });
+      console.log(`results in eval/results/${stamp}`);
+      const ok = results.filter((r) => !r.error);
+      for (const err of results.filter((r) => r.error)) console.log(`  error: ${err.error.slice(0, 160)}`);
+      for (const variant of [...new Set(ok.map((r) => r.variant))]) {
+        const rs = ok.filter((r) => r.variant === variant);
+        const sum = (f) => rs.reduce((a, r) => a + f(r), 0);
+        console.log(`${variant}: must ${sum((r) => r.mustHit)}/${sum((r) => r.must)} · recent must ${sum((r) => r.recentHit)}/${sum((r) => r.recent)} · not shown ${sum((r) => r.notShown.length)} · off-key ${sum((r) => r.offKey.length)} · ${(sum((r) => r.decisions) / rs.length).toFixed(1)} decisions/brief · ${(sum((r) => r.secs) / rs.length).toFixed(0)}s/brief · $${(sum((r) => r.cost) / rs.length).toFixed(2)}/brief`);
+      }
+    } else if (sub === "apply") {
+      const { applyRule } = await import("../src/evalkey.mjs");
+      const { list } = await import("../src/evalset.mjs");
+      const rule = await (await import("node:fs/promises")).readFile(new URL("../eval/rule.md", import.meta.url), "utf8");
+      const names = pos.length ? pos : (await list()).map((f) => f.name);
+      await Promise.all(names.map((n) => applyRule(n, rule)));
+    } else if (sub === "missed") {
+      const { makeMissedCards } = await import("../src/calibrate.mjs");
+      for (const c of await makeMissedCards(pos[0])) console.log(`- ${c.item}  (${c.session}; ${c.missed}; ${c.age ? `last raised ${c.age.hoursAgo}h before, ${c.age.promptsAfter} of your prompts since, raised ${c.age.raisedTimes}×` : "age unknown"})`);
+    } else if (sub === "cards") {
+      const { makeCards } = await import("../src/calibrate.mjs");
+      for (const c of await makeCards()) console.log(`- [${c.kind}] ${c.item}  (${c.session})`);
+    } else die("eval snapshot <session…> | key [fixture…] | cards | list");
   },
 
   async explainer() {
