@@ -312,3 +312,6 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 /* Close one decision's ask, from its header. */
 .close-ask { font: inherit; font-size: 11px; color: var(--overlay0); background: none; border: 0; padding: 0 4px; cursor: pointer; margin-left: auto; order: 9; }
 .close-ask:hover { color: var(--red); }
+/* A decision you've already sent while the rest wait. */
+.dec.sent { opacity: 0.6; }
+.sent-what { font-size: 12.5px; color: var(--subtext0); margin-top: 4px; }

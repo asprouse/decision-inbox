@@ -12,7 +12,7 @@ const POLL_MS = 10_000;
 // unfold: stale decisions you chose to look at anyway.
 // sent: what you last sent from the inbox, per session. workingSince: when a session was first
 // seen working, for the elapsed timer.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {} };
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {}, partial: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -182,7 +182,7 @@ function briefOf(d) {
   };
 }
 const busy = (i) => i.status === "working";
-const deciding = (i) => (isOpen(i) || isExplaining(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
+const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
 
 // Picks: the option chosen per decision. Notes: your own words for a decision, which are the
 // answer on their own or are added to the picked option. The reply has one line per decision.
@@ -192,7 +192,22 @@ function picksOf(i) {
 function notesOf(i) {
   return (st.notes[i.sessionId] ??= {});
 }
-const answered = (i, n) => picksOf(i)[n] !== undefined || Boolean(notesOf(i)[n]?.trim());
+// Partly answered: the decisions you've sent, by identity (indices shift when the brief changes),
+// with what you sent. The rest stay open while the session works on those.
+const decisionKey = (d) => d.askId ?? d.title ?? d.question;
+const sentFor = (i, n) => {
+  const p = st.partial[i.sessionId];
+  const d = p && briefOf(i.decision)?.decisions[n];
+  return d ? p.sent[decisionKey(d)] : undefined;
+};
+const partialOpen = (i) => {
+  const p = st.partial[i.sessionId];
+  if (!p || !i.decision) return false;
+  // Done once the session has replied and its brief has been rebuilt from that reply.
+  if (i.key !== p.key && i.inbox !== "working" && !i.refreshing) return false;
+  return briefOf(i.decision).decisions.some((d, n) => !sentFor(i, n) && !staleOf(i, n));
+};
+const answered = (i, n) => sentFor(i, n) !== undefined || picksOf(i)[n] !== undefined || Boolean(notesOf(i)[n]?.trim());
 function answerFor(i, d, n) {
   const k = picksOf(i)[n];
   const reply = k === undefined ? "" : d.options[k].reply;
@@ -321,6 +336,14 @@ function markAllNA(i) {
 // One decision, self-contained: question, what it's about, what bears on it, the options.
 // pos is where it's shown, which differs from n (its place in the brief) once stale ones move last.
 function decisionBlock(i, d, n, total, pos = n) {
+  const sentText = sentFor(i, n);
+  if (sentText !== undefined)
+    return h(
+      "section",
+      { class: "dec sent done", id: `dec-${n}` },
+      h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, h("span", { class: "title" }, linkify(d.title || d.question, i)), h("span", { class: "chosen" }, "✓ sent")),
+      h("p", { class: "sent-what" }, sentText),
+    );
   const stale = staleOf(i, n);
   const unfold = (st.unfold[i.sessionId] ??= {});
   if (stale && !unfold[n]) {
@@ -378,7 +401,7 @@ function decisionBlock(i, d, n, total, pos = n) {
 // The decide tab: the situation, then the decisions, then reference material.
 // Working: the session is on it (after your answer, or on its own). A spinner, a rotating word,
 // the time it's been at it, what you sent, and the way on to the next waiting session.
-const isWorking = (i) => (i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i);
+const isWorking = (i) => !partialOpen(i) && ((i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i));
 // Right after a send, until the session's last message changes (it may not show as working yet).
 const justSent = (i) => Boolean(st.sent[i.sessionId] && st.sent[i.sessionId].key === i.key && !isExplaining(i));
 const WORDS = ["thinking", "reading", "brewing", "churning", "noodling", "cooking", "herding", "untangling", "chewing on it", "tinkering", "spelunking", "pondering"];
@@ -424,6 +447,7 @@ function decideView(i) {
       ...statusLines(i),
       i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading the whole session…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
       i.refreshFailed ? h("p", { class: "note bad" }, `couldn't refresh this brief (${i.error}); showing the last one`) : null,
+      partialOpen(i) ? h("p", { class: "refreshing" }, i.status === "working" ? h("span", { class: "spinner" }) : null, `sent ${Object.keys(st.partial[i.sessionId].sent).length}; ${i.status === "working" ? "the session is working on those. Answer the rest when you're ready: it's queued until the session's turn ends." : "answer the rest when you're ready."}`) : null,
       b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
       b.missing ? h("p", { class: "missing" }, h("span", { class: "bang" }, "!"), h("span", {}, linkify(b.missing, i))) : null,
     ),
@@ -630,10 +654,23 @@ async function send(i, text) {
   if (!text) return toast("Nothing to send", true);
   if (sending) return;
   sending = true;
-  const queued = busy(i);
+  const queued = busy(i) || partialOpen(i);
+  const b = i.decision ? briefOf(i.decision) : null;
   try {
     await api("/api/send", { id: i.sessionId, text, queue: queued });
     toast(queued ? `Queued for ${i.title}; it runs when its turn ends` : `Sent to ${i.title}`);
+    // Answered some, not all: keep the rest open while the session works on these.
+    if (b?.decisions.length) {
+      const prev = st.partial[i.sessionId];
+      const sent = { ...(prev && partialOpen(i) ? prev.sent : {}) };
+      b.decisions.forEach((d, n) => {
+        const a = answerFor(i, d, n);
+        if (a) sent[decisionKey(d)] = a;
+      });
+      const left = b.decisions.some((d, n) => sent[decisionKey(d)] === undefined && !staleOf(i, n));
+      if (left) st.partial[i.sessionId] = { sent, key: i.key, at: Date.now() };
+      else delete st.partial[i.sessionId];
+    }
     delete st.picks[i.sessionId];
     delete st.drafts[i.sessionId];
     delete st.notes[i.sessionId];
