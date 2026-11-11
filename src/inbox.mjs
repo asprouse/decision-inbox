@@ -16,7 +16,7 @@ const STATE_DIR = HOME;
 const STATE_FILE = join(STATE_DIR, "state.json");
 const CONCURRENCY = 4;
 // Bump when the classification schema changes, so cached results are redone.
-const CLASSIFY_VERSION = 13;
+const CLASSIFY_VERSION = 14;
 
 export async function loadState() {
   try {

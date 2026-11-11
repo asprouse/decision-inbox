@@ -266,8 +266,13 @@ async function fill(list, parts, log, persist) {
 // the transcript no longer matches what was read (a rewritten or different file).
 export async function update(sessionId, parts, { log } = {}) {
   let list = await load(sessionId);
-  const matches = list && parts.length >= list.count && parts[0]?.uuid === list.firstUuid && (list.count === 0 || parts[list.count - 1]?.uuid === list.lastUuid);
+  // Where reading stopped, found by the last message read rather than by count: a change in how
+  // the transcript is turned into messages (one that adds or splits some) shifts the count, and
+  // shouldn't force reading the whole session again.
+  const last = list?.lastUuid ? parts.findLastIndex((p) => p.uuid === list.lastUuid) : -1;
+  const matches = list && parts[0]?.uuid === list.firstUuid && (list.count === 0 || last >= 0);
   if (!matches) list = { v: ASKS_VERSION, firstUuid: parts[0]?.uuid ?? null, count: 0, lastUuid: null, next: 0, cost: 0, asks: [] };
+  else if (list.count > 0) list.count = last + 1;
   if (list.count < parts.length) {
     await extend(list, parts, list.count, log, (l) => save(sessionId, l));
   } else {
