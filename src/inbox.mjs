@@ -92,7 +92,8 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
 
   const todo = sessions.filter(
     // A working session is read once its turn has ended (background agents may still be running).
-    (s) => (s.status !== "working" || s.yourMove) && !s.brief && (s.said || s.pendingTool || s.pendingAsk) && !isCurrent(state.cache[s.sessionId], s),
+    // A brief the session filed is read into its list like any other message, so it's included here.
+    (s) => (s.status !== "working" || s.yourMove) && (s.said || s.pendingTool || s.pendingAsk || s.brief) && !isCurrent(state.cache[s.sessionId], s),
   );
 
   if (classifyNew && todo.length) {
@@ -183,12 +184,14 @@ async function markStale(items) {
 const isCurrent = (cached, s) => cached?.key === s.key && cached.v === CLASSIFY_VERSION;
 
 function toItem(s, state, now) {
-  // A brief the session filed itself beats a summary written from outside.
-  const cached = s.brief ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : state.cache[s.sessionId];
+  // The list is the source of truth; a brief the session filed is shown on its own only until
+  // the list has read it.
+  const listed = state.cache[s.sessionId];
+  const cached = s.brief && !listed?.result && !listed?.prev ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : listed;
   const fresh = isCurrent(cached, s);
   // Stale while revalidating: until the new brief is written, show the last one, marked as
   // being from before the latest message.
-  const prev = !fresh && !s.brief ? cached?.result ?? cached?.prev ?? null : null;
+  const prev = !fresh ? cached?.result ?? cached?.prev ?? null : null;
   // A failed refresh keeps showing the last good brief too.
   const decision = fresh ? cached.result ?? cached.prev ?? null : prev;
   let inbox;

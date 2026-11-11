@@ -127,6 +127,7 @@ const PROMPT = `You keep the list of open asks for one of an engineer's Claude C
 - changes: asks on the list that are now answered or done, handed to another session or agent (other_session), now waiting on someone else, back on the engineer, raised again (give the new quote), or whose options or facts changed.
 - added: asks first raised in the new messages, one per independent ask (split bundles into their parts, each with its own real options; never offer options that combine answers to different asks).
 - headline and situation: where the session stands after the new messages.
+A message marked [filed a decision brief] is the agent's own summary of what it's waiting on: line its decisions up with the list (an ask already there is a change, with its decision if the brief's options are better; a new one is added). It doesn't settle anything by itself.
 An ask the engineer hasn't replied to stays open: silence isn't an answer. An engineer's message that settles an ask, even implicitly ("go with your recommendation", starting the work it asked about), makes it done.
 
 For asks waiting on the engineer, include the decision: a plain question, the options the agent gave (or the real choices, if it gave none) with what each would do and the reply that picks it, the recommended one and why, and the facts that bear on it. Restate anything the ask depends on from earlier; define every label. Leave it out for other asks.

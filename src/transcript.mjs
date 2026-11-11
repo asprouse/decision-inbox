@@ -237,9 +237,10 @@ export function conversationParts(entries) {
   for (const e of entries) {
     const p = promptText(e);
     if (p && !isExplainPrompt(p)) parts.push({ uuid: e.uuid, who: "engineer", text: p });
-    // Questions asked with a widget (AskUserQuestion, a plan to approve) are asks too.
-    const widgets = e.type === "assistant" && !e.isSidechain && Array.isArray(e.message?.content) ? e.message.content.filter((b) => b.type === "tool_use" && ["AskUserQuestion", "ExitPlanMode"].includes(b.name)) : [];
-    const a = [assistantText(e), ...widgets.map((b) => `[asks with a ${b.name} widget] ${JSON.stringify(b.input).slice(0, 4000)}`)].filter(Boolean).join("\n");
+    // Questions asked with a widget (AskUserQuestion, a plan to approve) are asks too, and so is a
+    // brief the session filed with request_decision: the list merges it with what it already has.
+    const asked = e.type === "assistant" && !e.isSidechain && Array.isArray(e.message?.content) ? e.message.content.filter((b) => b.type === "tool_use" && (["AskUserQuestion", "ExitPlanMode"].includes(b.name) || /request_decision$/.test(b.name))) : [];
+    const a = [assistantText(e), ...asked.map((b) => (/request_decision$/.test(b.name) ? `[filed a decision brief] ${JSON.stringify(b.input).slice(0, 8000)}` : `[asks with a ${b.name} widget] ${JSON.stringify(b.input).slice(0, 4000)}`))].filter(Boolean).join("\n");
     if (a) parts.push({ uuid: e.uuid, who: "agent", text: a });
   }
   return parts;
