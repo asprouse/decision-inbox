@@ -445,7 +445,7 @@ function decideView(i) {
       { class: "lead" },
       h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), h("span", { class: "dim", title: b.source === "session" ? "The session filed this brief itself" : "Summarized from the session's transcript" }, b.source === "session" ? "brief from the session" : b.source === "list" ? "from the session's open asks" : "summarized from the transcript")),
       ...statusLines(i),
-      i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading the whole session…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
+      i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
       i.refreshFailed ? h("p", { class: "note bad" }, `couldn't refresh this brief (${i.error}); showing the last one`) : null,
       partialOpen(i) ? h("p", { class: "refreshing" }, i.status === "working" ? h("span", { class: "spinner" }) : null, `sent ${Object.keys(st.partial[i.sessionId].sent).length}; ${i.status === "working" ? "the session is working on those. Answer the rest when you're ready: it's queued until the session's turn ends." : "answer the rest when you're ready."}`) : null,
       b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
@@ -599,7 +599,7 @@ function renderMain() {
       "div",
       { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
-      h("button", { class: "btn ghost", type: "button", onclick: () => act("reread", i, "re-reading the whole session"), title: "Read the whole session again from scratch (the only full read; updates otherwise read new messages)" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
+      h("button", { class: "btn ghost", type: "button", onclick: (e) => reread(i, e.shiftKey), title: "Read the latest turn again, if the decisions look wrong (seconds). Shift-click: rebuild from the whole session (minutes)" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new"), title: "Dismiss until the session says something new" }, h("span", { class: "ico" }, "✕"), h("span", { class: "lbl" }, "dismiss")),
     ),
@@ -792,6 +792,15 @@ async function explain(i) {
   } catch (e) {
     toast(e.message, true);
     render();
+  }
+}
+
+async function reread(i, full) {
+  try {
+    await api("/api/reread", { id: i.sessionId, full });
+    toast(full ? "rebuilding from the whole session; this takes a few minutes" : "re-reading the latest turn");
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 

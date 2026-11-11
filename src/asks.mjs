@@ -52,6 +52,20 @@ const DECISION_OBJECT = { type: "object", description: "Only for asks waiting on
 const UPDATE = {
   type: "object",
   properties: {
+    // Written first, so every question in the new messages is accounted for before the list
+    // changes: one merged into an older ask's decision was being lost.
+    questions: {
+      type: "array",
+      description: "Every distinct question or choice the new messages put to the engineer, before anything else. A choice between alternatives the agent laid out counts, and so does a follow-up about the one it recommends: two entries.",
+      items: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "The question, in under 20 words." },
+          ask: { type: "string", description: "The id of the ask on the list it is exactly (same question, not just the same topic), or 'new'. Every 'new' one must be in added." },
+        },
+        required: ["question", "ask"],
+      },
+    },
     changes: {
       type: "array",
       description: "Asks already on the list that the new messages change: status, tier, or what the decision now looks like (new options, new facts, raised again).",
@@ -87,7 +101,7 @@ const UPDATE = {
     headline: { type: "string", description: "The most important thing waiting on the engineer in this session now, under 12 words; or what the session is doing if nothing is." },
     situation: { type: "string", description: "Where the session stands now, in 1-2 sentences." },
   },
-  required: ["changes", "added", "headline", "situation"],
+  required: ["questions", "changes", "added", "headline", "situation"],
 };
 
 // Reading a lot of conversation at once (building from scratch), only what each ask is and where
@@ -125,7 +139,7 @@ const RULE = (() => {
 
 const PROMPT = `You keep the list of open asks for one of an engineer's Claude Code sessions: every question, choice, approval, offer ("want me to…?"), proposed next step awaiting their go-ahead, and action only the engineer can take that the agent raised. The engineer answers these from an inbox without opening the session, and remembers none of it. You're given the list so far and the session's next messages. Return only what the new messages change:
 - changes: asks on the list that are now answered or done, handed to another session or agent (other_session), now waiting on someone else, back on the engineer, raised again (give the new quote), or whose options or facts changed.
-- added: asks first raised in the new messages, one per independent ask (split bundles into their parts, each with its own real options; never offer options that combine answers to different asks).
+- added: asks first raised in the new messages, one per independent ask (split bundles into their parts, each with its own real options; never offer options that combine answers to different asks). When the agent lays out alternatives (numbered routes, "otherwise we can wait") and then asks a follow-up about the one it recommends ("should I set it up? who signs in?"), the choice between the alternatives is its own ask, with each alternative as an option, and the follow-up is another. Don't fold a new question into an older ask's decision; add it.
 - headline and situation: where the session stands after the new messages.
 A message marked [filed a decision brief] is the agent's own summary of what it's waiting on: line its decisions up with the list (an ask already there is a change, with its decision if the brief's options are better; a new one is added). It doesn't settle anything by itself.
 An ask the engineer hasn't replied to stays open: silence isn't an answer. An engineer's message that settles an ask, even implicitly ("go with your recommendation", starting the work it asked about), makes it done.
@@ -237,6 +251,7 @@ async function extend(list, parts, from, log, persist) {
     list.situation = r.situation;
     list.cost += r.cost;
     log?.(`asks: read messages ${i}-${j - 1} of ${parts.length}${light ? " (light)" : ""}: ${r.changes.length} changed, ${r.added.length} added, ${r.secs.toFixed(0)}s, $${r.cost.toFixed(3)}, ${r.tokens}`);
+    if (r.questions?.length) log?.(`asks: questions: ${r.questions.map((q) => `${q.question} → ${q.ask}`).join(" | ")}`);
     // Saved after every chunk, so a restart mid-build picks up where it stopped.
     list.count = j;
     list.lastUuid = parts[j - 1].uuid;
@@ -292,6 +307,19 @@ export async function hide(sessionId, askId) {
   await save(sessionId, list);
 }
 const hidden = (a) => a.hiddenAt != null && a.at <= a.hiddenAt;
+
+// Reads the latest turn again (everything after your last message), with the list as it stands:
+// for a turn the list got wrong. Seconds and a few cents, against a full rebuild.
+export async function rereadTurn(sessionId, parts) {
+  const list = await load(sessionId);
+  if (!list) return;
+  const lastPrompt = parts.findLastIndex((p) => p.who === "engineer");
+  const from = Math.max(0, lastPrompt + 1);
+  if (from >= list.count) return;
+  list.count = from;
+  list.lastUuid = from > 0 ? parts[from - 1].uuid : null;
+  await save(sessionId, list);
+}
 
 // Forgets a session's list, so the next update reads the whole conversation again.
 export async function reset(sessionId) {

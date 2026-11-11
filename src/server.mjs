@@ -165,7 +165,7 @@ export async function serve() {
       return snapshot();
     },
     "POST /api/hide-ask": async (b) => (await inbox.hideAsk(await act(b), String(b.ask)), rescan(), { ok: true }),
-    "POST /api/reread": async (b) => (await inbox.reread(await act(b)), rescan(), { ok: true }),
+    "POST /api/reread": async (b) => (await inbox.reread(await act(b), { full: Boolean(b.full) }), rescan(), { ok: true }),
     "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
     "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
     // Shows a session in the inbox windows that are already open. The CLI uses the count to

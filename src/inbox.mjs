@@ -278,10 +278,14 @@ export async function requestExplain(item) {
   await saveState(state);
 }
 
-// Read the session's whole conversation again, from scratch. The only full read; everything
-// else reads new messages. The current decisions stay up until the new ones are ready.
-export async function reread(item) {
-  await asks.reset(item.sessionId);
+// Read the session's latest turn again, or with full, its whole conversation from scratch (the
+// only full read; everything else reads new messages). The current decisions stay up meanwhile.
+export async function reread(item, { full = false } = {}) {
+  if (full) await asks.reset(item.sessionId);
+  else {
+    const turn = await lastTurn(item.sessionId, item.cwd);
+    if (turn) await asks.rereadTurn(item.sessionId, turn.parts);
+  }
   const state = await loadState();
   const cached = state.cache[item.sessionId];
   if (cached) state.cache[item.sessionId] = { ...cached, key: `reread:${cached.key}` };
