@@ -703,12 +703,20 @@ function next(answered) {
 
 // Following herdr. You're mid-answer when this session has picks, notes or a draft not yet
 // sent, or you're typing; then the inbox offers to go where herdr is instead of jumping there.
+// Mid-answer: typing, or answers you touched in the last minute. Older answers don't hold the
+// page here: they're kept per session and are still there when you come back.
+const TOUCH_HOLD_MS = 60_000;
+let touchedAt = 0;
+for (const type of ["input", "click"]) document.addEventListener(type, (e) => {
+  if (e.target.closest?.("#main")) touchedAt = Date.now();
+});
 function midAnswer() {
   const id = st.sel;
   if (!id) return false;
   // Typing counts, but a focused empty box doesn't: one usually keeps focus in the app window.
   const el = document.activeElement;
   if (el?.tagName === "TEXTAREA" && el.value.trim()) return true;
+  if (Date.now() - touchedAt > TOUCH_HOLD_MS) return false;
   const picks = Object.values(st.picks[id] ?? {}).some((v) => v !== undefined);
   const notes = Object.values(st.notes[id] ?? {}).some((v) => v?.trim());
   return picks || notes || Boolean(st.drafts[id]?.trim());
