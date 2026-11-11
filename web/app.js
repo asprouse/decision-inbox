@@ -275,6 +275,23 @@ function markNA(i, n) {
   st.drafts[i.sessionId] = compose(i);
   render();
 }
+// One line for the decisions GitHub says are already done: mark them all N/A (your reply tells
+// the session), or open them to check a part that might still be live.
+function staleFold(i, b, liveCount) {
+  const stale = b.decisions.map((_, n) => n).filter((n) => staleOf(i, n));
+  if (!stale.length) return null;
+  const unfold = (st.unfold[i.sessionId] ??= {});
+  const allNA = stale.every((n) => notesOf(i)[n]?.startsWith("N/A"));
+  const refs = [...new Set(stale.flatMap((n) => staleOf(i, n).map((x) => x.ref.replace(/^[^/]+\//, ""))))];
+  return h(
+    "div",
+    { class: "stale-banner" },
+    h("span", {}, `${liveCount ? `${stale.length} more` : stale.length} ${stale.length === 1 ? "acts" : "act"} on ${refs.join(", ")}, already merged or closed. The session doesn't know yet.${liveCount ? "" : " Nothing else is waiting."}`),
+    allNA ? h("span", { class: "chosen" }, "✓ all N/A") : h("button", { class: "btn primary", type: "button", onclick: () => markAllNA(i), title: "Your reply tells the session these are already done" }, "mark all N/A"),
+    h("button", { class: "btn ghost", type: "button", onclick: () => ((unfold.staleList = !unfold.staleList), render()) }, unfold.staleList ? "hide" : "show them"),
+  );
+}
+
 function markAllNA(i) {
   briefOf(i.decision).decisions.forEach((_, n) => {
     if (staleOf(i, n) && !answered(i, n)) {
@@ -287,7 +304,8 @@ function markAllNA(i) {
 }
 
 // One decision, self-contained: question, what it's about, what bears on it, the options.
-function decisionBlock(i, d, n, total) {
+// pos is where it's shown, which differs from n (its place in the brief) once stale ones move last.
+function decisionBlock(i, d, n, total, pos = n) {
   const stale = staleOf(i, n);
   const unfold = (st.unfold[i.sessionId] ??= {});
   if (stale && !unfold[n]) {
@@ -295,7 +313,7 @@ function decisionBlock(i, d, n, total) {
     return h(
       "section",
       { class: `dec stale${answered(i, n) ? " done" : ""}`, id: `dec-${n}` },
-      h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, h("span", { class: "stale-tag" }, "stale"), na ? h("span", { class: "chosen" }, "✓ N/A") : null),
+      h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, h("span", { class: "stale-tag" }, "stale"), na ? h("span", { class: "chosen" }, "✓ N/A") : null),
       h("p", { class: "stale-what" }, linkify(d.question, i)),
       h(
         "p",
@@ -316,7 +334,7 @@ function decisionBlock(i, d, n, total) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${n + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -377,7 +395,10 @@ function decideView(i) {
   const total = b.decisions.length;
   const picks = picksOf(i);
   const decided = answeredCount(i);
-  const hasRecs = b.decisions.some((x, n) => x.recommended > 0 && !answered(i, n));
+  // Decisions on PRs that have since merged or closed go last, folded into one line.
+  const live = b.decisions.map((_, n) => n).filter((n) => !staleOf(i, n));
+  const stale = b.decisions.map((_, n) => n).filter((n) => staleOf(i, n));
+  const hasRecs = live.some((n) => b.decisions[n].recommended > 0 && !answered(i, n));
   return h(
     "div",
     { class: "decide" },
@@ -393,11 +414,10 @@ function decideView(i) {
     ),
     deciding(i) && total
       ? [
-          b.decisions.length && b.decisions.every((_, n) => staleOf(i, n))
-            ? h("div", { class: "stale-banner" }, h("span", {}, "Everything here acts on PRs that have since merged or closed. The session doesn't know yet."), h("button", { class: "btn primary", type: "button", onclick: () => markAllNA(i) }, "mark all N/A"))
-            : null,
-          total > 1 ? h("div", { class: "dec-bar" }, h("span", {}, `${total} decisions`, h("span", { class: "dim" }, ` · ${decided} answered`)), hasRecs ? h("button", { class: "btn", type: "button", onclick: () => acceptRecommended(i), title: "Pick the recommended option for every decision you haven't answered (a)" }, "use all recommendations") : null) : null,
-          b.decisions.map((x, n) => decisionBlock(i, x, n, total)),
+          live.length > 1 ? h("div", { class: "dec-bar" }, h("span", {}, `${live.length} decisions`, h("span", { class: "dim" }, ` · ${live.filter((n) => answered(i, n)).length} answered`)), hasRecs ? h("button", { class: "btn", type: "button", onclick: () => acceptRecommended(i), title: "Pick the recommended option for every decision you haven't answered (a)" }, "use all recommendations") : null) : null,
+          live.map((n, k) => decisionBlock(i, b.decisions[n], n, live.length, k)),
+          staleFold(i, b, live.length),
+          (st.unfold[i.sessionId]?.staleList ? stale : []).map((n, k) => decisionBlock(i, b.decisions[n], n, stale.length, k)),
         ]
       : null,
     referenceBlock(i, b),
