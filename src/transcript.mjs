@@ -122,9 +122,12 @@ function filedBrief(turn) {
     const c = turn[i].message?.content;
     if (turn[i].type !== "assistant" || turn[i].isSidechain || !Array.isArray(c)) continue;
     const call = c.findLast?.((b) => b.type === "tool_use" && /request_decision$/.test(b.name));
-    // Only briefs in the current format (self-contained decisions). An older brief from a session
-    // running an earlier plugin is left out, so the session is summarized in the current format.
-    if (call?.input?.headline && Array.isArray(call.input.decisions)) return call.input;
+    // Sessions on an older plugin file one question with options; that's one decision. It's only
+    // shown until the list has read the turn, which works from the transcript whatever the shape.
+    const b = call?.input;
+    if (b?.headline && Array.isArray(b.decisions)) return b;
+    if (b?.headline && b.question && Array.isArray(b.options))
+      return { ...b, decisions: [{ title: b.headline, question: b.question, context: b.context ?? "", facts: b.terms ?? [], options: b.options.map((o) => ({ label: o.label, consequence: o.consequence ?? o.effect ?? "", reply: o.reply ?? o.label })), recommended: b.recommended_option ?? 0, reason: b.recommendation ?? "", quote: "", refs: [] }] };
   }
   return null;
 }
