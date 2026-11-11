@@ -192,10 +192,10 @@ async function markStale(items) {
 const isCurrent = (cached, s) => cached?.key === s.key && cached.v === CLASSIFY_VERSION;
 
 function toItem(s, state, now) {
-  // The list is the source of truth; a brief the session filed is shown on its own only until
-  // the list has read it.
+  // The list is the source of truth. A brief the session filed in its latest turn is newer than
+  // the list until the list has read that turn, so it's shown meanwhile instead of the old brief.
   const listed = state.cache[s.sessionId];
-  const cached = s.brief && !listed?.result && !listed?.prev ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : listed;
+  const cached = s.brief && !isCurrent(listed, s) ? { key: s.key, v: CLASSIFY_VERSION, result: { ...s.brief, source: "session" } } : listed;
   const fresh = isCurrent(cached, s);
   // Stale while revalidating: until the new brief is written, show the last one, marked as
   // being from before the latest message.
