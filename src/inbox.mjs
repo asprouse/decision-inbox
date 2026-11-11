@@ -280,10 +280,10 @@ export async function reread(item) {
   await saveState(state);
 }
 
-// One decision isn't open (already done, or out of date): close its ask in the list. The brief is
-// rebuilt from the list without a model call.
-export async function closeAsk(item, askId) {
-  await asks.close(item.sessionId, askId);
+// Hide one decision until the agent brings it up again. The brief is rebuilt from the list
+// without a model call.
+export async function hideAsk(item, askId) {
+  await asks.hide(item.sessionId, askId);
   const state = await loadState();
   const cached = state.cache[item.sessionId];
   if (cached) state.cache[item.sessionId] = { ...cached, key: `closed:${cached.key}` };

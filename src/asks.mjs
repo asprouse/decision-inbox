@@ -187,7 +187,10 @@ function locate(parts, quote, from, to) {
 async function load(sessionId) {
   try {
     const l = JSON.parse(await readFile(join(DIR, `${sessionId}.json`), "utf8"));
-    return l.v === ASKS_VERSION ? l : null;
+    if (l.v !== ASKS_VERSION) return null;
+    // Asks closed with the old "not open" button: hidden instead, so they can come back.
+    for (const a of l.asks) if (a.closedByYou) (a.status = "waiting_on_you"), (a.hiddenAt = a.at), delete a.closedByYou;
+    return l;
   } catch {
     return null;
   }
@@ -274,16 +277,16 @@ export async function update(sessionId, parts, { log } = {}) {
   return list;
 }
 
-// You closed an ask from the inbox: done, without a model call. It reopens only if the session
-// raises it again.
-export async function close(sessionId, askId) {
+// You hid an ask from the inbox until the agent brings it up again. It stays open in the list, so
+// updates keep tracking it; raising it again moves its message (at) past where you hid it.
+export async function hide(sessionId, askId) {
   const list = await load(sessionId);
   const a = list?.asks.find((x) => x.id === askId);
   if (!a) throw new Error(`no ask ${askId}`);
-  a.status = "done";
-  a.closedByYou = new Date().toISOString();
+  a.hiddenAt = a.at;
   await save(sessionId, list);
 }
+const hidden = (a) => a.hiddenAt != null && a.at <= a.hiddenAt;
 
 // Forgets a session's list, so the next update reads the whole conversation again.
 export async function reset(sessionId) {
@@ -310,7 +313,7 @@ export function ledgerText(list, parts) {
 // everything not on the engineer go to open_items.
 export function toBrief(list, parts) {
   const aged = withAges(list, parts).filter((a) => a.status !== "done");
-  const yours = aged.filter((a) => a.status === "waiting_on_you" && a.tier !== "not");
+  const yours = aged.filter((a) => a.status === "waiting_on_you" && a.tier !== "not" && !hidden(a));
   const recent = yours.filter((a) => a.since < EXPIRES);
   const must = recent.filter((a) => a.tier === "must");
   const shown = recent.length ? [...must, ...recent.filter((a) => a.tier !== "must")] : yours;
@@ -330,7 +333,9 @@ export function toBrief(list, parts) {
   }));
   const note = (a) =>
     a.status === "waiting_on_you"
-      ? a.tier === "not"
+      ? hidden(a)
+        ? "hidden by you until the agent raises it again"
+        : a.tier === "not"
         ? "the agent can do this itself"
         : !index.has(a.id) && a.since >= EXPIRES
           ? `expired: asked ${a.since} of your messages ago`
