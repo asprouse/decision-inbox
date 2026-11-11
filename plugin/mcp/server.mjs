@@ -17,8 +17,23 @@ const TOOL = {
   name: "request_decision",
   description:
     "File the decision you need from the user in their decision inbox, as a self-contained brief. Call it whenever you end a turn waiting on the user to decide, approve, choose or answer something; then ask the question here too, with the numbered options, and end your turn.",
-  inputSchema: briefSchema(["decision", "approval", "question", "review"]),
+  // open_items is optional here: the inbox keeps each session's full list of open asks itself.
+  inputSchema: (() => {
+    const schema = briefSchema(["decision", "approval", "question", "review"]);
+    return { ...schema, required: schema.required.filter((k) => k !== "open_items") };
+  })(),
 };
+
+// Briefs in the older single-question shape (question, options, recommended_option) are one
+// decision. Sessions that started before the format changed keep filing them that way.
+function normalize(a) {
+  const b = { ...a };
+  for (const k of ["decisions", "open_items", "options"]) if (typeof b[k] === "string") try { b[k] = JSON.parse(b[k]); } catch {}
+  if (!Array.isArray(b.decisions) && b.question) {
+    b.decisions = [{ title: b.headline ?? "", question: b.question, context: b.context ?? "", facts: b.terms ?? [], options: b.options ?? [], recommended: b.recommended_option ?? 0, reason: b.recommendation ?? "", quote: "", refs: [] }];
+  }
+  return b;
+}
 
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
 
@@ -32,10 +47,11 @@ const handlers = {
   "tools/list": () => ({ tools: [TOOL] }),
   "tools/call": (params) => {
     if (params?.name !== TOOL.name) throw Object.assign(new Error(`unknown tool ${params?.name}`), { code: -32602 });
-    const a = params.arguments ?? {};
-    const problems = briefProblems(a);
-    if (problems.length) return { isError: true, content: [{ type: "text", text: `Not filed: ${problems.join("; ")}.` }] };
-    return { content: [{ type: "text", text: "Filed in the decision inbox. Now ask the question in this session too, with the numbered options and your recommendation, since the user may answer here; then end your turn." }] };
+    // Never rejected: the inbox reads the call from the transcript into the session's list of open
+    // asks whatever its shape, so refusing it only made sessions retry. Gaps come back as advice.
+    const problems = briefProblems(normalize(params.arguments ?? {})).filter((p) => !p.startsWith("open item"));
+    const advice = problems.length ? ` For next time: ${problems.join("; ")}.` : "";
+    return { content: [{ type: "text", text: `Filed in the decision inbox.${advice} Now ask the question in this session too, with the numbered options and your recommendation, since the user may answer here; then end your turn.` }] };
   },
   ping: () => ({}),
 };
