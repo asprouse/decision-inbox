@@ -665,7 +665,15 @@ function renderMain() {
 const frames = new Map(); // explainer path → iframe
 const frameHolder = h("div", { class: "frame-holder", "aria-hidden": "true" });
 document.body.append(frameHolder);
-const moveInto = (parent, node) => (parent.moveBefore ? parent.moveBefore(node, null) : parent.append(node));
+// moveBefore only works on a frame already in the page; a new one is inserted normally.
+const moveInto = (parent, node) => {
+  if (parent.moveBefore && node.isConnected && parent.isConnected) {
+    try {
+      return parent.moveBefore(node, null);
+    } catch {}
+  }
+  parent.append(node);
+};
 function parkFrames() {
   for (const f of frames.values()) if (f.parentNode !== frameHolder) moveInto(frameHolder, f);
 }
