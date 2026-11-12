@@ -12,7 +12,7 @@ const POLL_MS = 10_000;
 // unfold: stale decisions you chose to look at anyway.
 // sent: what you last sent from the inbox, per session. workingSince: when a session was first
 // seen working, for the elapsed timer.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {}, partial: {} };
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {}, partial: {}, openExplainers: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -54,12 +54,19 @@ function ago(iso) {
 // Your move: a decision waiting on you, or the next step that moves the session forward.
 const isOpen = (i) => i.inbox === "open" || i.inbox === "error" || i.inbox === "next";
 // Being explained: the session is working on your request, and the decision is still waiting on you.
-const isExplaining = (i) => Boolean(i.explainRequested && !i.explainer);
+// Explainers: per decision (an ask), shown inline under it, and all of a session's in a list.
+const explainerFor = (i, askId) => (i.explainers ?? []).find((x) => askId && x.ask === askId);
+// Asked for and not written yet (given up on after half an hour).
+const pendingExplain = (i, askId) => {
+  const at = i.explainRequests?.[askId];
+  return at && !explainerFor(i, askId) && Date.now() - Date.parse(at) < 30 * 60_000 ? at : null;
+};
+const isExplaining = (i) => Object.keys(i.explainRequests ?? {}).some((a) => pendingExplain(i, a));
 const groups = (items) => [
   ["Waiting on you", items.filter((i) => i.inbox === "open" || i.inbox === "error")],
   ["Next step", items.filter((i) => i.inbox === "next")],
-  ["Being explained", items.filter((i) => i.inbox === "working" && i.explainRequested)],
-  ["Working", items.filter((i) => (i.inbox === "working" && !i.explainRequested) || (justSent(i) && i.inbox !== "working"))],
+  ["Being explained", items.filter((i) => i.inbox === "working" && isExplaining(i))],
+  ["Working", items.filter((i) => (i.inbox === "working" && !isExplaining(i)) || (justSent(i) && i.inbox !== "working"))],
   ["Reading", items.filter((i) => i.inbox === "pending")],
   ["Nothing to decide", items.filter((i) => i.inbox === "quiet")],
   ["Snoozed or dismissed", items.filter((i) => (i.inbox === "snoozed" || i.inbox === "dismissed") && !justSent(i))],
@@ -107,7 +114,7 @@ function renderList() {
           h("span", { class: `glyph ${dotClass(i)}`, "data-spin": dotClass(i) === "working" ? "1" : null }, GLYPH[dotClass(i)] ?? "○"),
           h("span", { class: "head" }, line),
           h("span", { class: "age" }, ago(i.waitingSince)),
-          h("span", { class: "sub" }, where, i.explainer ? h("span", { class: "xi" }, " ◆") : null),
+          h("span", { class: "sub" }, where, i.explainers?.length ? h("span", { class: "xi", title: `${i.explainers.length} explainer${i.explainers.length === 1 ? "" : "s"}` }, " ◆") : null),
         ),
       );
     }
@@ -374,7 +381,7 @@ function decisionBlock(i, d, n, total, pos = n) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d, n) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, explainControl(i, d), d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d, n) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -397,7 +404,18 @@ function decisionBlock(i, d, n, total, pos = n) {
     ),
     noteBox(i, d, n),
     d.reason ? h("p", { class: "why" }, h("span", { class: "dim" }, "why "), linkify(d.reason, i)) : null,
+    explainerFor(i, d.askId) && st.openExplainers[explainerFor(i, d.askId).path] ? explainerView(explainerFor(i, d.askId)) : null,
   );
+}
+
+// On a decision: ask for an explainer, see that it's being written, or open the one written.
+function explainControl(i, d) {
+  if (!d.askId) return null;
+  const x = explainerFor(i, d.askId);
+  if (x) return h("button", { class: "explain-ask on", type: "button", title: x.title, onclick: () => toggleExplainer(x) }, st.openExplainers[x.path] ? "◆ hide explainer" : "◆ explainer");
+  const at = pendingExplain(i, d.askId);
+  if (at) return h("span", { class: "drafting", title: `asked ${ago(at)} ago` }, h("span", { class: "spinner" }), "writing explainer…");
+  return h("button", { class: "explain-ask", type: "button", title: "Ask the session for a page with diagrams that lays out this decision (e)", onclick: (e) => ((e.currentTarget.disabled = true), explain(i, d)) }, "◇ explain");
 }
 
 // The decide tab: the situation, then the decisions, then reference material.
@@ -482,6 +500,27 @@ function referenceBlock(i, b) {
       : null,
     b.background.length ? h("section", {}, h("h3", {}, "background"), h("ul", {}, b.background.map((x) => h("li", {}, linkify(x, i))))) : null,
     b.terms.length ? h("section", {}, h("h3", {}, "terms"), h("dl", {}, b.terms.flatMap((t) => [h("dt", {}, linkify(t.term, i)), h("dd", {}, linkify(t.meaning, i))]))) : null,
+    i.explainers?.length
+      ? h(
+          "section",
+          {},
+          h("h3", {}, "explainers from this session"),
+          h(
+            "ul",
+            { class: "explainer-list" },
+            i.explainers.map((x) =>
+              h(
+                "li",
+                {},
+                h("a", { href: "#", onclick: (e) => (e.preventDefault(), toggleExplainer(x)) }, `${st.openExplainers[x.path] ? "▾" : "▸"} ${x.title}`),
+                h("span", { class: "dim" }, ` · ${x.updated.slice(0, 10)}${x.draft ? " · draft" : ""}`),
+                x.description ? h("div", { class: "dim small" }, x.description) : null,
+                st.openExplainers[x.path] && !briefOf(i.decision)?.decisions.some((d) => d.askId && d.askId === x.ask) ? explainerView(x) : null,
+              ),
+            ),
+          ),
+        )
+      : null,
     i.message ? h("section", {}, h("h3", {}, "the session's message"), h("a", { href: "#", onclick: (e) => (e.preventDefault(), (st.tab = "message"), render()) }, "read it as written →")) : null,
   ].filter(Boolean);
   return parts.length ? h("footer", { class: "reference" }, parts) : null;
@@ -572,21 +611,12 @@ function crumbs(i) {
 }
 
 function tabs(i, tab) {
-  const explaining = i.explainRequested && !i.explainer;
   const tabBtn = (name, label) => h("button", { class: "tab", role: "tab", "aria-selected": String(tab === name), onclick: () => ((st.tab = name), render()) }, label);
   return h(
     "div",
     { class: "tabs", role: "tablist" },
     tabBtn("decide", "decide"),
     i.message ? tabBtn("message", "message") : null,
-    i.explainer
-      ? tabBtn("explainer", "explainer")
-      : explaining
-        ? h("span", { class: "tab busy", title: `asked ${ago(i.explainRequested)} ago` }, h("span", { class: "spinner" }), "writing explainer")
-        : isOpen(i)
-          ? h("button", { class: "tab explain", type: "button", title: "Ask the session to write a page with diagrams and the options laid out (e)", onclick: (e) => ((e.currentTarget.disabled = true), explain(i)) }, "+ explain")
-          : null,
-    i.explainer ? h("a", { class: "tab", href: i.explainer.path, target: "_blank", title: "Open the explainer in its own tab" }, "↗") : null,
   );
 }
 
@@ -596,11 +626,10 @@ function renderMain() {
   if (!i) {
     const open = st.data.items.filter(isOpen).length;
     st.slots = null;
-    st.frame = null;
     main.replaceChildren(h("div", { class: "empty" }, h("b", {}, open ? `${open} sessions to move` : "inbox zero"), h("p", {}, open ? "pick one on the left, or press j" : "nothing is waiting on you")));
     return;
   }
-  const tab = st.tab && (st.tab !== "explainer" || i.explainer) && (st.tab !== "message" || i.message) ? st.tab : "decide";
+  const tab = st.tab && (st.tab !== "message" || i.message) ? st.tab : "decide";
   const head = h(
     "header",
     { class: "bar" },
@@ -621,23 +650,43 @@ function renderMain() {
   const slots = mainSlots(main);
   const scroll = main.scrollTop;
   slots.head.replaceChildren(head);
-  if (tab === "explainer") {
-    if (st.frame?.path !== i.explainer.path || slots.body.firstChild !== st.frame.el) {
-      const el = h("iframe", { src: i.explainer.path, title: i.explainer.title });
-      el.addEventListener("load", () => el.contentWindow.postMessage({ theme: currentTheme() }, "*"));
-      st.frame = { path: i.explainer.path, el };
-      slots.body.className = "body frame";
-      slots.body.replaceChildren(el);
-    }
-  } else {
-    st.frame = null;
-    slots.body.className = "body";
-    slots.body.replaceChildren(tab === "message" ? messageView(i) : decideView(i));
-  }
+  parkFrames();
+  slots.body.className = "body";
+  slots.body.replaceChildren(tab === "message" ? messageView(i) : decideView(i));
+  placeFrames();
   slots.foot.replaceChildren(deciding(i) && !isWorking(i) ? composer(i) : "");
   main.scrollTop = scroll;
   renderHerdrNote();
 }
+
+// Open explainers are iframes, and an iframe taken out of the page reloads (to the top). So across
+// a redraw they're moved, not rebuilt: parked in a holder off screen, then into their new place.
+// moveBefore keeps a frame's state through the move (Chrome 133+); elsewhere a move reloads it.
+const frames = new Map(); // explainer path → iframe
+const frameHolder = h("div", { class: "frame-holder", "aria-hidden": "true" });
+document.body.append(frameHolder);
+const moveInto = (parent, node) => (parent.moveBefore ? parent.moveBefore(node, null) : parent.append(node));
+function parkFrames() {
+  for (const f of frames.values()) if (f.parentNode !== frameHolder) moveInto(frameHolder, f);
+}
+function placeFrames() {
+  for (const ph of document.querySelectorAll("#main [data-frame]")) {
+    let f = frames.get(ph.dataset.frame);
+    if (!f) {
+      f = h("iframe", { src: ph.dataset.frame, title: ph.dataset.title ?? "explainer" });
+      f.addEventListener("load", () => f.contentWindow.postMessage({ theme: currentTheme() }, "*"));
+      frames.set(ph.dataset.frame, f);
+    }
+    moveInto(ph, f);
+  }
+  // Frames no longer shown anywhere are dropped.
+  for (const [path, f] of frames) if (f.parentNode === frameHolder && !document.querySelector(`#main [data-frame="${CSS.escape(path)}"]`)) (f.remove(), frames.delete(path));
+}
+// An explainer, inline: its frame, and a link to open it in its own tab.
+function explainerView(x) {
+  return h("div", { class: "explainer-inline" }, h("div", { class: "explainer-frame", "data-frame": x.path, "data-title": x.title }), h("a", { class: "dim", href: x.path, target: "_blank", rel: "noopener" }, "open in its own tab ↗"));
+}
+const toggleExplainer = (x) => ((st.openExplainers[x.path] = !st.openExplainers[x.path]), render());
 
 function mainSlots(main) {
   if (!st.slots || st.slots.head.parentNode !== main) {
@@ -652,11 +701,9 @@ function statusLines(i) {
   return [
     i.status === "blocked" && !i.explainPaused ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
     i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; its turn has ended, so what you send runs now") : null,
-    i.explainPaused && !i.explainer
+    i.explainPaused && isExplaining(i)
       ? h("p", { class: "status paused" }, "! the explainer is paused on a permission prompt in the session · ", h("a", { href: "#", onclick: open }, "open in herdr"))
-      : isExplaining(i)
-        ? h("p", { class: "status" }, h("span", { class: "spinner" }), `writing an explainer · asked ${Date.now() - Date.parse(i.explainRequested) < 60000 ? "just now" : `${ago(i.explainRequested)} ago`} · it opens here when ready`)
-        : null,
+      : null,
   ].filter(Boolean);
 }
 
@@ -805,10 +852,10 @@ function setNav(collapsed) {
 }
 const navCollapsed = () => document.body.classList.contains("nav-collapsed");
 
-async function explain(i) {
+async function explain(i, d) {
   try {
-    st.data = await api("/api/explain", { id: i.sessionId });
-    toast(`asked ${i.title} to write an explainer`);
+    st.data = await api("/api/explain", { id: i.sessionId, ask: d.askId, title: d.title, question: d.question });
+    toast(busy(i) ? `asked ${i.title} for an explainer of "${d.title}"; it starts when the current turn ends` : `asked ${i.title} for an explainer of "${d.title}"`);
     render();
   } catch (e) {
     toast(e.message, true);
@@ -893,7 +940,9 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "\\") setNav(!navCollapsed());
   else if (e.key === "e") {
     const i = selected();
-    if (i && isOpen(i) && !i.explainer && !i.explainRequested) explain(i);
+    // Explains the decision you're on (the next unanswered one).
+    const d = i && deciding(i) ? briefOf(i.decision).decisions[nextUndecided(i)] : null;
+    if (d?.askId && !explainerFor(i, d.askId) && !pendingExplain(i, d.askId)) explain(i, d);
   } else if (/^[1-9]$/.test(e.key)) {
     // Answers the next decision without a pick, then the view moves on to the one after.
     const i = selected();

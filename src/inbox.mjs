@@ -225,7 +225,8 @@ function toItem(s, state, now) {
     id: s.pane,
     // Stable for one decision: the session plus the message it's waiting on.
     decisionId: s.sessionId ? `${s.sessionId.slice(0, 8)}-${hash(s.key).slice(0, 6)}` : null,
-    explainRequested: state.explaining?.[s.sessionId]?.key === s.key ? state.explaining[s.sessionId].at : null,
+    // Explainers asked for, by decision (ask id): when. One that's been written is dropped by the page.
+    explainRequests: Object.fromEntries(Object.entries(state.explaining ?? {}).filter(([k]) => k.startsWith(`${s.sessionId}:`)).map(([k, v]) => [k.slice(s.sessionId.length + 1), v.at])),
     explainPaused: s.explainPaused,
     pane: s.pane,
     sessionId: s.sessionId,
@@ -280,14 +281,21 @@ export async function answer(item, { text, queue = false }) {
   await saveState(state);
 }
 
-// Ask the session to write an explainer for the decision it's waiting on.
-export async function requestExplain(item) {
-  if (!["idle", "done", "unknown"].includes(item.status) && !item.backgroundWork) throw new Error(`${item.title} is ${item.status}; ask once it's idle`);
+// Ask the session to write an explainer for one decision (an ask in its list). It's shown under
+// that decision once written. A session mid-turn gets the request queued after its turn.
+export async function requestExplain(item, { askId, title, question }) {
+  if (item.status === "blocked") throw new Error(`${item.title} is waiting on a permission prompt; answer it first`);
+  if (!askId) throw new Error("which decision?");
   const state = await loadState();
-  if (state.explaining?.[item.sessionId]?.key === item.key) return; // already asked for this decision
+  const key = `${item.sessionId}:${askId}`;
+  if (state.explaining?.[key]) return; // already asked
+  const cli = join(ROOT, "bin", "decisions.mjs");
   // Plain words rather than /decisions:explain, so sessions started before the plugin can follow it too.
-  await herdr.prompt(item.pane, `[decision-inbox explain ${item.decisionId}] Write a visual explainer for the decision you're waiting on me for: use the decisions:explain skill if you have it, or run \`${join(ROOT, "bin", "decisions.mjs")} explainer guide\` and follow it. Decision branch, decision id ${item.decisionId}.`);
-  state.explaining = { ...(state.explaining || {}), [item.sessionId]: { key: item.key, at: new Date().toISOString() } };
+  await herdr.prompt(
+    item.pane,
+    `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision.`,
+  );
+  state.explaining = { ...(state.explaining || {}), [key]: { at: new Date().toISOString() } };
   await saveState(state);
 }
 

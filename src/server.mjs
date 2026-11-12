@@ -130,9 +130,11 @@ export async function serve() {
 
   async function snapshot() {
     const xs = await explainers.list();
-    const byDecision = new Map(xs.filter((x) => x.decision).map((x) => [x.decision, x]));
+    // A session's explainers: the ones it wrote (x-session), or made for one of its decisions before
+    // explainers recorded their session (x-decision starts with the session id's first 8 characters).
+    const mine = (i) => xs.filter((x) => (x.session ? x.session === i.sessionId : x.decision && i.sessionId && x.decision.startsWith(i.sessionId.slice(0, 8)))).map(({ slug, path, title, description, ask, updated, draft }) => ({ slug, path, title, description, ask, updated, draft }));
     return {
-      items: live.items.map((i) => ({ ...i, explainer: byDecision.get(i.decisionId) ?? null })),
+      items: live.items.map((i) => ({ ...i, explainers: mine(i) })),
       explainers: xs,
       scannedAt: live.scannedAt,
       scanning: live.scanning,
@@ -160,7 +162,7 @@ export async function serve() {
     },
     // Rescan right away so the inbox shows the request (and the session working) without waiting.
     "POST /api/explain": async (b) => {
-      await inbox.requestExplain(await act(b));
+      await inbox.requestExplain(await act(b), { askId: b.ask, title: String(b.title ?? ""), question: String(b.question ?? "") });
       live.items = await inbox.scan({ classifyNew: false });
       return snapshot();
     },

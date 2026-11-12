@@ -37,7 +37,7 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
                                 existing draft, merged; disagreements flagged for you to settle
   decisions eval list           fixtures, with their drafts and reviewed keys
 
-  decisions explainer new "<title>" [--decision <id>] [--eyebrow <text>]
+  decisions explainer new "<title>" [--decision <id>] [--session <id>] [--ask <id>] [--eyebrow <text>]
                                 start an explainer page; prints its file and URL
   decisions explainer guide     how to write an explainer (the explain skill's steps)
   decisions explainer reference print every kit component with its markup
@@ -301,7 +301,10 @@ const commands = {
     if (sub === "new") {
       const title = pos.join(" ");
       if (!title) die('give a title: decisions explainer new "Title"');
-      const x = await explainers.create({ title, decision: flags.get("--decision") || "", eyebrow: flags.get("--eyebrow") || "" });
+      // The session writing it: given, or the one running in this herdr pane.
+      let session = flags.get("--session") || "";
+      if (!session && process.env.HERDR_PANE_ID) session = (await herdr.listAgents().catch(() => [])).find((a) => a.pane_id === process.env.HERDR_PANE_ID)?.agent_session?.value ?? "";
+      const x = await explainers.create({ title, decision: flags.get("--decision") || "", eyebrow: flags.get("--eyebrow") || "", session, ask: flags.get("--ask") || "" });
       console.log(`slug: ${x.slug}\nfile: ${x.file}\nurl:  ${x.url}`);
       if (!(await serverUp())) console.log(`(the server isn't running; start it with: decisions open)`);
     } else if (sub === "guide") {
@@ -326,7 +329,7 @@ const commands = {
       // Keep the tags explainer new set (which decision it explains, when it was made), so a
       // rewritten page stays attached to its decision.
       const previous = await readFile(file, "utf8").catch(() => "");
-      const keep = ["x-decision", "x-created"]
+      const keep = ["x-decision", "x-created", "x-session", "x-ask"]
         .filter((name) => !new RegExp(`<meta\\s+name="${name}"`, "i").test(html))
         .map((name) => previous.match(new RegExp(`<meta\\s+name="${name}"\\s+content="[^"]*">`, "i"))?.[0])
         .filter(Boolean);

@@ -11,7 +11,9 @@ function slugify(title) {
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export async function create({ title, decision = "", eyebrow = "" }) {
+// session: the Claude session that wrote it; ask: the decision (an ask in the session's list) it
+// explains. The inbox shows it under that decision, and in the session's list of explainers.
+export async function create({ title, decision = "", eyebrow = "", session = "", ask = "" }) {
   const date = new Date().toISOString().slice(0, 10);
   const base = `${date}-${slugify(title)}`;
   await mkdir(EXPLAINERS, { recursive: true });
@@ -24,6 +26,8 @@ export async function create({ title, decision = "", eyebrow = "" }) {
     .replaceAll("{{title}}", esc(title))
     .replaceAll("{{date}}", date)
     .replaceAll("{{decision}}", esc(decision))
+    .replaceAll("{{session}}", esc(session))
+    .replaceAll("{{ask}}", esc(ask))
     .replaceAll("{{eyebrow}}", esc(eyebrow || (decision ? "Decision" : "Explainer")));
   const file = join(dir, "index.html");
   await writeFile(file, html);
@@ -61,6 +65,8 @@ export async function list() {
         title: html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? d.name,
         description: meta(html, "description"),
         decision: meta(html, "x-decision"),
+        session: meta(html, "x-session"),
+        ask: meta(html, "x-ask"),
         created: meta(html, "x-created"),
         updated: st.mtime.toISOString(),
         draft: !/<main[^>]*>[\s\S]*<section/i.test(html),

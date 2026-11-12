@@ -319,3 +319,14 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .drafting { color: var(--peach); font-size: 11px; display: inline-flex; gap: 4px; align-items: center; }
 /* Decisions grouped by the turn that raised them, newest first. */
 .turn-head { font-size: 11px; color: var(--overlay1); text-transform: lowercase; letter-spacing: 0.04em; margin: 14px 0 -4px; border-bottom: 1px solid var(--surface0); padding-bottom: 4px; }
+/* Explainers inline: under their decision, or in the session's list. */
+.explain-ask { font: inherit; font-size: 11px; color: var(--mauve); background: none; border: 0; padding: 0 4px; cursor: pointer; }
+.explain-ask:hover { color: var(--lavender); }
+.explain-ask.on { color: var(--lavender); }
+.explainer-inline { margin-top: 12px; display: grid; gap: 4px; }
+.explainer-frame { height: 72vh; border: 1px solid var(--surface0); border-radius: 4px; overflow: hidden; }
+.explainer-frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--base); }
+.explainer-inline > a { font-size: 11px; justify-self: end; }
+.explainer-list { list-style: none; padding: 0; display: grid; gap: 8px; }
+.explainer-list .small { font-size: 11.5px; margin-top: 2px; }
+.frame-holder { position: fixed; left: -10000px; top: 0; width: 900px; height: 600px; overflow: hidden; }
