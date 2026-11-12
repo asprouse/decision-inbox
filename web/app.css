@@ -317,3 +317,5 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .sent-what { font-size: 12.5px; color: var(--subtext0); margin-top: 4px; }
 /* A decision whose options are still being written: answer in your own words meanwhile. */
 .drafting { color: var(--peach); font-size: 11px; display: inline-flex; gap: 4px; align-items: center; }
+/* Decisions grouped by the turn that raised them, newest first. */
+.turn-head { font-size: 11px; color: var(--overlay1); text-transform: lowercase; letter-spacing: 0.04em; margin: 14px 0 -4px; border-bottom: 1px solid var(--surface0); padding-bottom: 4px; }

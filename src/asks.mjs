@@ -359,10 +359,13 @@ export function toBrief(list, parts) {
   const yours = aged.filter((a) => a.status === "waiting_on_you" && a.tier !== "not" && !hidden(a));
   const recent = yours.filter((a) => a.since < EXPIRES);
   const must = recent.filter((a) => a.tier === "must");
-  const shown = recent.length ? [...must, ...recent.filter((a) => a.tier !== "must")] : yours;
+  // Grouped by the turn that last raised them, newest turn first (the one you're likely answering);
+  // within a turn, must before may, then in the order raised.
+  const shown = (recent.length ? recent : yours).sort((a, b) => a.since - b.since || (a.tier === "must" ? 0 : 1) - (b.tier === "must" ? 0 : 1) || a.at - b.at);
   const index = new Map(shown.map((a, n) => [a.id, n + 1]));
   const decisions = shown.map((a) => ({
     askId: a.id,
+    since: a.since,
     title: a.title || a.ask,
     question: a.question || a.ask,
     context: a.context,

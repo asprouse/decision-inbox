@@ -460,7 +460,12 @@ function decideView(i) {
     deciding(i) && total
       ? [
           live.length > 1 ? h("div", { class: "dec-bar" }, h("span", {}, `${live.length} decisions`, h("span", { class: "dim" }, ` · ${live.filter((n) => answered(i, n)).length} answered`)), hasRecs ? h("button", { class: "btn", type: "button", onclick: () => acceptRecommended(i), title: "Pick the recommended option for every decision you haven't answered (a)" }, "use all recommendations") : null) : null,
-          live.map((n, k) => decisionBlock(i, b.decisions[n], n, live.length, k)),
+          // A header wherever the turn changes: how many of your messages ago it was raised.
+          live.map((n, k) => {
+            const since = b.decisions[n].since;
+            const head = since !== undefined && (k === 0 || b.decisions[live[k - 1]].since !== since) ? h("div", { class: "turn-head" }, since === 0 ? "latest turn" : `${since} message${since === 1 ? "" : "s"} ago`) : null;
+            return [head, decisionBlock(i, b.decisions[n], n, live.length, k)];
+          }),
           staleFold(i, b, live.length),
           (st.unfold[i.sessionId]?.staleList ? stale : []).map((n, k) => decisionBlock(i, b.decisions[n], n, stale.length, k)),
         ]
