@@ -49,7 +49,7 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
 `;
 
 // Flags: --name value, or --name alone for booleans.
-const VALUED = new Set(["--decision", "--eyebrow"]);
+const VALUED = new Set(["--decision", "--eyebrow", "--session", "--ask"]);
 const raw = process.argv.slice(2);
 const flags = new Map();
 const pos = [];
