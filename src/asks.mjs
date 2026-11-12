@@ -113,10 +113,12 @@ const LIGHT = (() => {
   };
   const u = structuredClone(UPDATE);
   u.properties.changes.items = strip(u.properties.changes.items);
+  u.properties.changes.items.properties.revise = { type: "boolean", description: "True if the new messages change this ask's options or facts, so its decision is written again." };
   u.properties.added.items = strip(u.properties.added.items);
   return u;
 })();
-const LIGHT_NOTE = "\n\nThis read covers a long stretch of the session: record each ask, its status, tier, quote and context only. Decisions are written later for the asks still open.";
+// Every read is light, so the questions show in seconds; decisions are written right after.
+const LIGHT_NOTE = "\n\nRecord each ask, its status, tier, quote and context only: decisions (options, replies, facts) are written in a second step for the asks still open. Set revise on an ask whose options or facts the new messages change.";
 
 const FILL = {
   type: "object",
@@ -218,7 +220,7 @@ async function save(sessionId, list) {
 }
 
 // Reads parts [from, parts.length) into the list, in chunks of about CHUNK_CHARS.
-async function extend(list, parts, from, log, persist) {
+async function extend(list, parts, from, log, persist, onRead) {
   let i = from;
   while (i < parts.length) {
     let j = i;
@@ -229,14 +231,15 @@ async function extend(list, parts, from, log, persist) {
       .slice(i, j)
       .map((p) => `### ${p.who === "engineer" ? "Engineer" : "Agent"}\n${p.text}`)
       .join("\n\n")}\n</new_messages>\n\nReturn the changes now.`;
-    const light = parts.slice(i, j).reduce((n, p) => n + p.text.length, 0) >= LIGHT_FROM_CHARS;
-    const r = light ? await call(body, LIGHT, PROMPT + LIGHT_NOTE) : await call(body);
+    const light = true;
+    const r = await call(body, LIGHT, PROMPT + LIGHT_NOTE);
     const byId = new Map(list.asks.map((a) => [a.id, a]));
     for (const c of r.changes) {
       const a = byId.get(c.id);
       if (!a) continue;
       a.status = c.status;
       a.tier = c.tier;
+      if (c.revise) a.revise = true;
       if (c.context) a.context = c.context;
       if (c.decision) Object.assign(a, c.decision);
       const at = locate(parts, c.quote, i, j);
@@ -258,19 +261,26 @@ async function extend(list, parts, from, log, persist) {
     await persist(list);
     i = j;
   }
+  // The questions are known now: show them while their decisions are written.
+  if (needsFill(list)) await onRead?.(list);
   await fill(list, parts, log, persist);
 }
 
+const needsFill = (list) => list.asks.some((a) => a.status === "waiting_on_you" && a.tier !== "not" && (!a.options || a.revise));
+
 // Writes the decision for open asks that don't have one yet (those found by a light read).
 async function fill(list, parts, log, persist) {
-  const todo = list.asks.filter((a) => a.status === "waiting_on_you" && a.tier !== "not" && !a.options);
+  const todo = list.asks.filter((a) => a.status === "waiting_on_you" && a.tier !== "not" && (!a.options || a.revise));
   if (!todo.length) return;
   const body = `${todo.map((a) => `<ask id="${a.id}">\n${a.ask}\ncontext: ${a.context}\nquote: "${a.quote}"\n<raised_in>\n${(parts[a.at]?.text ?? "").slice(-6000)}\n</raised_in>\n</ask>`).join("\n\n")}\n\nWrite the decisions now.`;
   const r = await call(body, FILL, FILL_PROMPT);
   const byId = new Map(list.asks.map((a) => [a.id, a]));
   for (const d of r.decisions) {
     const a = byId.get(d.id);
-    if (a) for (const k of DECISION_KEYS) a[k] = d[k];
+    if (a) {
+      for (const k of DECISION_KEYS) a[k] = d[k];
+      delete a.revise;
+    }
   }
   list.cost += r.cost;
   log?.(`asks: wrote ${r.decisions.length} decisions, ${r.secs.toFixed(0)}s, $${r.cost.toFixed(3)}, ${r.tokens}`);
@@ -279,7 +289,7 @@ async function fill(list, parts, log, persist) {
 
 // The current list for a session, reading only messages it hasn't seen. Rebuilt from scratch when
 // the transcript no longer matches what was read (a rewritten or different file).
-export async function update(sessionId, parts, { log } = {}) {
+export async function update(sessionId, parts, { log, onRead } = {}) {
   let list = await load(sessionId);
   // Where reading stopped, found by the last message read rather than by count: a change in how
   // the transcript is turned into messages (one that adds or splits some) shifts the count, and
@@ -289,7 +299,7 @@ export async function update(sessionId, parts, { log } = {}) {
   if (!matches) list = { v: ASKS_VERSION, firstUuid: parts[0]?.uuid ?? null, count: 0, lastUuid: null, next: 0, cost: 0, asks: [] };
   else if (list.count > 0) list.count = last + 1;
   if (list.count < parts.length) {
-    await extend(list, parts, list.count, log, (l) => save(sessionId, l));
+    await extend(list, parts, list.count, log, (l) => save(sessionId, l), onRead);
   } else {
     // No new messages, but an open ask may still need its decision written (after a repair).
     await fill(list, parts, log, (l) => save(sessionId, l));
@@ -358,6 +368,8 @@ export function toBrief(list, parts) {
     context: a.context,
     facts: a.facts ?? [],
     options: a.options ?? [],
+    // Its options are still being written.
+    ...(a.options && !a.revise ? {} : { drafting: true }),
     recommended: a.recommended ?? 0,
     reason: a.reason ?? "",
     quote: a.quote ?? "",

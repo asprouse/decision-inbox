@@ -249,7 +249,7 @@ function answeredCount(i) {
 // Your own words for one decision. Typing updates the reply and the progress in place, without a
 // full redraw, so the box keeps focus.
 function noteBox(i, d, n) {
-  const ta = h("textarea", { rows: 1, class: "note", placeholder: picksOf(i)[n] === undefined ? "or answer in your own words…" : "add to that answer…", disabled: i.status === "blocked" || i.refreshing });
+  const ta = h("textarea", { rows: 1, class: "note", placeholder: picksOf(i)[n] === undefined ? "or answer in your own words…" : "add to that answer…", disabled: i.status === "blocked" });
   ta.value = notesOf(i)[n] ?? "";
   const fit = () => {
     ta.style.height = "auto";
@@ -374,7 +374,7 @@ function decisionBlock(i, d, n, total, pos = n) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d, n) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d, n) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -387,7 +387,7 @@ function decisionBlock(i, d, n, total, pos = n) {
           {},
           h(
             "button",
-            { type: "button", class: `opt${d.recommended === k + 1 ? " rec" : ""}${picks[n] === k ? " picked" : ""}`, disabled: i.status === "blocked" || i.refreshing, title: `sends: ${o.reply}`, onclick: () => pick(i, n, k) },
+            { type: "button", class: `opt${d.recommended === k + 1 ? " rec" : ""}${picks[n] === k ? " picked" : ""}`, disabled: i.status === "blocked", title: `sends: ${o.reply}`, onclick: () => pick(i, n, k) },
             h("span", { class: "key" }, current ? k + 1 : picks[n] === k ? "✓" : "·"),
             h("span", { class: "label" }, o.label, d.recommended === k + 1 ? h("span", { class: "tag" }, "recommended") : null),
             o.consequence ? h("span", { class: "effect" }, linkify(o.consequence, i)) : null,
@@ -408,8 +408,12 @@ const isWorking = (i) => !partialOpen(i) && ((i.status === "working" && !i.backg
 const justSent = (i) => Boolean(st.sent[i.sessionId] && st.sent[i.sessionId].key === i.key && !isExplaining(i));
 const WORDS = ["thinking", "reading", "brewing", "churning", "noodling", "cooking", "herding", "untangling", "chewing on it", "tinkering", "spelunking", "pondering"];
 function workingView(i) {
-  const sent = st.sent[i.sessionId];
-  const since = (st.workingSince[i.sessionId] ??= sent?.at ?? Date.now());
+  // The turn running now: from your last message in the transcript (herdr says working for as long
+  // as background agents run, which can be hours), or from a send the transcript hasn't caught up to.
+  const mine = st.sent[i.sessionId];
+  const fresh = mine && (!i.turnStartedAt || mine.at > Date.parse(i.turnStartedAt));
+  const sent = fresh ? mine : i.lastPrompt ? { text: i.lastPrompt } : null;
+  const since = fresh ? mine.at : i.turnStartedAt ? Date.parse(i.turnStartedAt) : (st.workingSince[i.sessionId] ??= Date.now());
   const after = ordered().find((x) => isOpen(x) && x.sessionId !== i.sessionId);
   return h(
     "div",
@@ -524,8 +528,9 @@ function composer(i) {
   const decided = total ? answeredCount(i) : 0;
   const blocked = i.status === "blocked";
   // While the brief is being rewritten its questions may already be out of date, so replies wait.
-  const hold = blocked || i.refreshing;
-  const ta = h("textarea", { rows: 1, disabled: hold, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : i.refreshing ? "updating the brief… reply here when it's done, or in herdr now" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵" });
+  // While it updates you can still reply: the banner says the brief may be a turn behind.
+  const hold = blocked;
+  const ta = h("textarea", { rows: 1, disabled: hold, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵" });
   ta.value = st.drafts[i.sessionId] ?? "";
   const fit = () => {
     ta.style.height = "auto";

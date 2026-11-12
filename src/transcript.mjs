@@ -206,6 +206,8 @@ export async function lastTurn(sessionId, cwd) {
     history: conversation(entries.slice(0, end)),
     parts: conversationParts(entries.slice(0, end)),
     prompt: promptIdx >= 0 ? promptText(entries[promptIdx]) : null,
+    // When your last message was sent: the current turn's start.
+    promptAt: promptIdx >= 0 ? entries[promptIdx].timestamp : null,
     said,
     pendingAsk: pendingToolAsk(turn),
     pendingTool: pendingTool(turn),

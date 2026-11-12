@@ -315,3 +315,5 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 /* A decision you've already sent while the rest wait. */
 .dec.sent { opacity: 0.6; }
 .sent-what { font-size: 12.5px; color: var(--subtext0); margin-top: 4px; }
+/* A decision whose options are still being written: answer in your own words meanwhile. */
+.drafting { color: var(--peach); font-size: 11px; display: inline-flex; gap: 4px; align-items: center; }

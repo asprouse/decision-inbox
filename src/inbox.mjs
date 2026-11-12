@@ -65,6 +65,7 @@ export async function collect() {
         repoName: g?.repo ?? basename(a.cwd || ""),
         worktree: g?.worktree ?? null,
         prompt: turn?.prompt,
+        promptAt: turn?.promptAt,
         history: turn?.history,
         parts: turn?.parts ?? [],
         brief: turn?.brief,
@@ -104,7 +105,8 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
   const todo = sessions.filter(
     // A working session is read once its turn has ended (background agents may still be running).
     // A brief the session filed is read into its list like any other message, so it's included here.
-    (s) => (s.status !== "working" || s.yourMove) && (s.said || s.pendingTool || s.pendingAsk || s.brief) && !isCurrent(state.cache[s.sessionId], s),
+    // Also one left at "writing options" (a restart between the two steps).
+    (s) => (s.status !== "working" || s.yourMove) && (s.said || s.pendingTool || s.pendingAsk || s.brief) && (!isCurrent(state.cache[s.sessionId], s) || stuckDrafting(state.cache[s.sessionId])),
   );
 
   if (classifyNew && todo.length) {
@@ -113,7 +115,14 @@ export async function scan({ classifyNew = true, onProgress } = {}) {
       while (i < todo.length) {
         const s = todo[i++];
         try {
-          const list = await asks.update(s.sessionId, s.parts, { log: (m) => console.log(`${s.title}: ${m}`) });
+          const list = await asks.update(s.sessionId, s.parts, {
+            log: (m) => console.log(`${s.title}: ${m}`),
+            // The questions, shown while their options are written.
+            onRead: async (l) => {
+              await saveEntry(s.sessionId, { key: s.key, v: CLASSIFY_VERSION, result: withPermission(asks.toBrief(l, s.parts), s.pendingTool), at: new Date().toISOString(), drafting: true });
+              await onProgress?.(s);
+            },
+          });
           const result = withPermission(asks.toBrief(list, s.parts), s.pendingTool);
           await saveEntry(s.sessionId, { key: s.key, v: CLASSIFY_VERSION, result, at: new Date().toISOString() });
         } catch (e) {
@@ -189,6 +198,7 @@ async function markStale(items) {
   });
 }
 
+const stuckDrafting = (c) => Boolean(c?.drafting && Date.now() - Date.parse(c.at) > 180_000);
 const isCurrent = (cached, s) => cached?.key === s.key && cached.v === CLASSIFY_VERSION;
 
 function toItem(s, state, now) {
@@ -230,6 +240,9 @@ function toItem(s, state, now) {
     backgroundWork: Boolean(s.yourMove),
     // The session's own last message, shown as written: it's usually the clearest statement of the ask.
     message: s.said ? s.said.slice(-20_000) : null,
+    // The turn now running: your last message and when you sent it, from the transcript.
+    lastPrompt: s.prompt ? s.prompt.slice(0, 2000) : null,
+    turnStartedAt: s.promptAt ?? null,
     waitingSince: s.status === "working" && !s.yourMove ? null : s.lastAt,
     key: s.key,
     inbox,
