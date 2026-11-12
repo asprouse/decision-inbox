@@ -341,3 +341,8 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .explainer-head .x-toggle { font-size: 12px; color: var(--mauve); white-space: nowrap; }
 .explainer-card .explainer-inline { margin: 0; padding: 0 8px 8px; }
 .explainer-card .explainer-frame { height: 80vh; }
+.explainer-card { position: relative; }
+.explainer-head { padding-right: 100px; }
+.explainer-card .x-tab { position: absolute; top: 12px; right: 14px; font-size: 12px; color: var(--mauve); text-decoration: none; }
+.explainer-card .x-tab:hover { color: var(--lavender); text-decoration: underline; }
+.explainer-head .x-toggle { margin-right: 0; }

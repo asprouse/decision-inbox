@@ -421,8 +421,10 @@ function explainerCard(i, d) {
       { type: "button", class: "explainer-head", onclick: () => toggleExplainer(x), title: open ? "Close the explainer" : "Open the explainer here" },
       h("span", { class: "x-icon" }, "◆"),
       h("span", { class: "x-text" }, h("b", {}, x.title), x.description ? h("span", { class: "x-desc" }, x.description) : null),
-      h("span", { class: "x-toggle" }, open ? "close ▴" : "open ▾"),
+      h("span", { class: "x-toggle" }, open ? "close ▴" : "open here ▾"),
     ),
+    // Straight to its own tab, without opening it here first.
+    h("a", { class: "x-tab", href: x.path, target: "_blank", rel: "noopener", title: "Open the explainer in its own tab" }, "↗ own tab"),
     open ? explainerView(x) : null,
   );
 }
