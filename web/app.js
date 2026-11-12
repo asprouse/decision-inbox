@@ -385,6 +385,7 @@ function decisionBlock(i, d, n, total, pos = n) {
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
+    explainerCard(i, d),
     h(
       "ol",
       { class: "menu" },
@@ -404,7 +405,25 @@ function decisionBlock(i, d, n, total, pos = n) {
     ),
     noteBox(i, d, n),
     d.reason ? h("p", { class: "why" }, h("span", { class: "dim" }, "why "), linkify(d.reason, i)) : null,
-    explainerFor(i, d.askId) && st.openExplainers[explainerFor(i, d.askId).path] ? explainerView(explainerFor(i, d.askId)) : null,
+  );
+}
+
+// The explainer for a decision, under its context: title and summary, opening the page in place.
+function explainerCard(i, d) {
+  const x = explainerFor(i, d.askId);
+  if (!x) return null;
+  const open = st.openExplainers[x.path];
+  return h(
+    "div",
+    { class: `explainer-card${open ? " open" : ""}`, id: `x-${d.askId}` },
+    h(
+      "button",
+      { type: "button", class: "explainer-head", onclick: () => toggleExplainer(x), title: open ? "Close the explainer" : "Open the explainer here" },
+      h("span", { class: "x-icon" }, "◆"),
+      h("span", { class: "x-text" }, h("b", {}, x.title), x.description ? h("span", { class: "x-desc" }, x.description) : null),
+      h("span", { class: "x-toggle" }, open ? "close ▴" : "open ▾"),
+    ),
+    open ? explainerView(x) : null,
   );
 }
 
@@ -412,7 +431,7 @@ function decisionBlock(i, d, n, total, pos = n) {
 function explainControl(i, d) {
   if (!d.askId) return null;
   const x = explainerFor(i, d.askId);
-  if (x) return h("button", { class: "explain-ask on", type: "button", title: x.title, onclick: () => toggleExplainer(x) }, st.openExplainers[x.path] ? "◆ hide explainer" : "◆ explainer");
+  if (x) return null; // the card under the context shows it
   const at = pendingExplain(i, d.askId);
   if (at) return h("span", { class: "drafting", title: `asked ${ago(at)} ago` }, h("span", { class: "spinner" }), "writing explainer…");
   return h("button", { class: "explain-ask", type: "button", title: "Ask the session for a page with diagrams that lays out this decision (e)", onclick: (e) => ((e.currentTarget.disabled = true), explain(i, d)) }, "◇ explain");
@@ -512,7 +531,9 @@ function referenceBlock(i, b) {
               h(
                 "li",
                 {},
-                h("a", { href: "#", onclick: (e) => (e.preventDefault(), toggleExplainer(x)) }, `${st.openExplainers[x.path] ? "▾" : "▸"} ${x.title}`),
+                briefOf(i.decision)?.decisions.some((d) => d.askId && d.askId === x.ask)
+                  ? h("a", { href: "#", title: "It's under its decision, above", onclick: (e) => (e.preventDefault(), (st.openExplainers[x.path] = true), render(), document.getElementById(`x-${x.ask}`)?.scrollIntoView({ behavior: "smooth", block: "start" })) }, `↑ ${x.title}`)
+                  : h("a", { href: "#", onclick: (e) => (e.preventDefault(), toggleExplainer(x)) }, `${st.openExplainers[x.path] ? "▾" : "▸"} ${x.title}`),
                 h("span", { class: "dim" }, ` · ${x.updated.slice(0, 10)}${x.draft ? " · draft" : ""}`),
                 x.description ? h("div", { class: "dim small" }, x.description) : null,
                 st.openExplainers[x.path] && !briefOf(i.decision)?.decisions.some((d) => d.askId && d.askId === x.ask) ? explainerView(x) : null,
