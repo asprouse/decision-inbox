@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./config.mjs";
-import { BRIEF_RULES, briefSchema } from "../plugin/mcp/brief-schema.mjs";
+import { BRIEF_RULES, briefSchema } from "./brief-schema.mjs";
 
 // Writing a self-contained brief from a long session needs more than a small model.
 const MODEL = process.env.DECISIONS_MODEL || "sonnet";

@@ -1,5 +1,5 @@
 {
   "name": "decisions",
-  "version": "0.2.1",
-  "description": "Send the decisions a session needs from you to the decision inbox as self-contained briefs, and write visual explainers with /decisions:explain."
+  "version": "0.3.0",
+  "description": "Write visual explainers with /decisions:explain, served by the decision inbox. Sessions ask their questions as usual; the inbox reads them from the transcript."
 }
