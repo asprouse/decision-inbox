@@ -336,6 +336,18 @@ function withoutAsk(brief, askId) {
   };
 }
 
+// Clear the decisions and ask the session what's next: its open asks are hidden (they come back if
+// it raises them again) and the question is sent like a reply.
+export const WHATS_NEXT = "What's next? List everything you still need from me: each question with its options and what you recommend.";
+export async function whatsNext(item) {
+  await asks.hideAll(item.sessionId);
+  const state = await loadState();
+  const cached = state.cache[item.sessionId];
+  for (const k of ["result", "prev"]) if (cached?.[k]) cached[k] = { ...cached[k], decisions: [], open_items: (cached[k].open_items ?? []).filter((o) => o.status !== "waiting_on_you") };
+  await saveState(state);
+  await answer(item, { text: WHATS_NEXT, queue: item.status === "working" });
+}
+
 export async function dismiss(item) {
   const state = await loadState();
   state.dismissed[item.sessionId] = item.key;

@@ -663,6 +663,7 @@ function renderMain() {
       "div",
       { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => whatsNext(i), title: "Clear these decisions and ask the session what's next (any it raises again come back)" }, h("span", { class: "ico" }, "⟲"), h("span", { class: "lbl" }, "what's next?")),
       h("button", { class: "btn ghost", type: "button", onclick: (e) => reread(i, e.shiftKey), title: "Read the latest turn again, if the decisions look wrong (seconds). Shift-click: rebuild from the whole session (minutes)" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new"), title: "Dismiss until the session says something new" }, h("span", { class: "ico" }, "✕"), h("span", { class: "lbl" }, "dismiss")),
@@ -891,6 +892,24 @@ async function explain(i, d) {
   } catch (e) {
     toast(e.message, true);
     render();
+  }
+}
+
+async function whatsNext(i) {
+  if (i.status === "blocked") return toast("waiting on a permission prompt in the session; answer it there first", true);
+  try {
+    const r = await api("/api/whats-next", { id: i.sessionId });
+    toast(busy(i) ? `cleared; asked ${i.title} what's next, after its current turn` : `cleared; asked ${i.title} what's next`);
+    delete st.picks[i.sessionId];
+    delete st.notes[i.sessionId];
+    delete st.drafts[i.sessionId];
+    delete st.partial[i.sessionId];
+    // Shows the session working on it, as after any send.
+    st.sent[i.sessionId] = { text: r.text, at: Date.now(), key: i.key };
+    render();
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 

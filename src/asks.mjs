@@ -316,6 +316,14 @@ export async function hide(sessionId, askId) {
   a.hiddenAt = a.at;
   await save(sessionId, list);
 }
+// Hides every open ask: a clean slate before asking the session what's next. Any it raises again
+// in its answer shows again.
+export async function hideAll(sessionId) {
+  const list = await load(sessionId);
+  if (!list) return;
+  for (const a of list.asks) if (a.status !== "done") a.hiddenAt = a.at;
+  await save(sessionId, list);
+}
 const hidden = (a) => a.hiddenAt != null && a.at <= a.hiddenAt;
 
 // Reads the latest turn again (everything after your last message), with the list as it stands:
