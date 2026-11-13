@@ -1,0 +1,8 @@
+{
+  "description": "Wake the decision inbox when a turn starts or ends, or the session needs you",
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/spool.mjs\"", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/spool.mjs\"", "timeout": 5 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/spool.mjs\"", "timeout": 5 }] }]
+  }
+}

@@ -6,7 +6,7 @@ A web inbox of the decisions your Claude Code sessions in herdr are waiting on, 
 - **Explainers** at `/x/`: HTML pages built from the explainer kit, written by sessions with `/explain`. A decision's explainer opens next to it in the inbox.
 - **Kit** at `/kit/`: every component with its markup, in light and dark.
 - **herdr sidebar**: each Claude session's open decision appears under it, across all workspaces.
-- **The `decisions` plugin** (`plugin/`, installed for every session): `/decisions:explain`, for writing explainers. Sessions don't file anything for the inbox; they ask their questions as usual.
+- **The `decisions` plugin** (`plugin/`, installed for every session): `/decisions:explain` for explainers, and hooks that tell the inbox when a turn starts or ends. Sessions ask their questions as usual.
 
 ## Use
 
@@ -21,15 +21,16 @@ A web inbox of the decisions your Claude Code sessions in herdr are waiting on, 
 
 ## How it works
 
-1. `herdr agent list` gives every Claude session and whether it's idle, working or blocked. Everything else comes from the session's transcript; nothing reads herdr's screen.
-   Transcripts are read incrementally (only lines added since the last scan). A turn starts at your last real prompt; messages Claude Code injects, such as background-task notifications (`promptSource: "system"`), don't count. The message shown is the agent's closing message: its text after the turn's last tool call.
-2. **Each session's list of open asks** (`src/asks.mjs`): every question, choice, approval or offer the agent raised, with its status (on you, on someone else, handed to another session, done) and its tier under your rule (`eval/rule.md`: always show, only if nothing bigger is waiting, never). It's built once over the whole conversation, then updated from new messages only, so a turn costs one small model call (a few cents): first the asks (seconds), then their options and recommendations. The decisions shown come straight from it, grouped by the turn that raised them, newest first. An ask unanswered for 15 of your messages expires to the bottom. ⏾ hides one until the agent raises it again; ↻ re-reads the latest turn (shift: the whole session); ⟲ clears the decisions and asks the session what's next.
-3. **What the list reads**: your prompts and the agent's messages, not tool output. A brief a session files with an older plugin's `request_decision` is read like a message.
-4. **Explain** on a decision asks the session for a page about it. The session starts it with `decisions explainer new --session <id> --ask <ask id>`, writes it from the kit, and runs `decisions explainer check`. It shows as a card under the decision, opening in place, and every explainer a session wrote is listed at the bottom of its brief. Explain turns are skipped when reading a session.
-5. **Stale decisions.** Sessions don't re-check GitHub, so they can ask about a PR that has already merged. On each scan the inbox looks up the PRs and issues each decision acts on (its `refs`, or what its question and options mention) through `gh`, in one batched GraphQL call, cached for a minute (an hour once merged or closed). A decision that acts on one merged or closed in the last 30 days is shown folded as stale, with **N/A**, which answers it with a line telling the session (`N/A: MeetQuinn/lunapark#11056 already merged`). 
-6. Answers go back with `herdr agent prompt`. One sent to a session that's still working (background agents) is queued by Claude Code until its turn ends.
+Each session's questions for you are records with stable ids and an explicit lifecycle (`src/sessions.mjs`, stored in `~/.decision-inbox/sessions/<id>.json`). Facts come from the transcript and from what you do in the inbox; a model is asked two narrow things only.
 
-The server (`decisions serve`) does the scanning and updates herdr's sidebar. It keeps a connection to herdr's event stream (`events.subscribe` on herdr's socket): when a session's status changes it rescans within a second, and the full scan runs every 15 seconds as a backstop. The page gets changes pushed over `/api/events` (server-sent events).
+1. **Turns, from the transcript** (`src/transcript.mjs`): each prompt you typed (or the inbox sent), what the agent wrote back, and whether the turn has ended. Read incrementally; nothing reads herdr's screen.
+2. **When a turn ends, one small call** (`src/extract.mjs`, Sonnet): your prompt, the agent's text for that turn, and the questions already open. It returns the turn's questions (each with options, the reply that picks it, a recommendation, a tier under your rule in `eval/rule.md`) and which open question each repeats, plus any it shows are done. A cent or two, a few seconds. Only the latest turn is read, so a session seen for the first time starts there.
+3. **Settling is recorded, not inferred.** What you send from the inbox closes exactly the questions you answered. A reply typed in the terminal goes to a smaller call (Haiku): which open questions does it settle? Hiding keeps a question open but out of sight until a later turn asks it again; ⟲ what's next? hides them all and asks the session. One unanswered for 15 of your prompts drops below the rest.
+4. **One view** (`sessions.view`): the session's state (blocked, working, reading, waiting, idle) and the questions to show, newest turn first. The page draws that; a session stopped on a question widget or a permission prompt shows it, answered in the session.
+5. **The plugin's hooks** (`plugin/hooks/spool.mjs`) append a line to `~/.decision-inbox/events/` when a turn starts or ends or the session needs you, so the inbox reacts at once. They do no other work. Sessions without them are picked up by herdr's status changes and the 15-second scan.
+6. **Explain** on a question asks the session for a page about it, started with `decisions explainer new --session <id> --ask <ask id>`. It shows as a card under the question, and every explainer a session wrote is listed at the bottom.
+7. **Stale questions.** On each scan the inbox looks up the PRs and issues each question acts on through `gh` (batched, cached); one acting on something merged or closed in the last 30 days is folded, with **N/A** to tell the session.
+8. Answers go back with `herdr agent prompt`; one sent mid-turn is queued by Claude Code until the turn ends.
 
 **Following herdr.** The inbox shows the session you focus in herdr. If you're mid-answer on another session (typing, or picks, notes or a draft you haven't sent), it stays put and shows "herdr is on … · go there" instead; once you send, it goes there. Selecting a session in the inbox doesn't move herdr; use "open in herdr" for that.
 

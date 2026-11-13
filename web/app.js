@@ -10,9 +10,9 @@ const POLL_MS = 10_000;
 // picks: the option chosen per ask, per session. drafts: the reply being written, per session.
 // notes: your own words per decision, as the answer or added to the picked option.
 // unfold: stale decisions you chose to look at anyway.
-// sent: what you last sent from the inbox, per session. workingSince: when a session was first
-// seen working, for the elapsed timer.
-const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, workingSince: {}, partial: {}, openExplainers: {} };
+// All keyed by session, then by question id (askId), never by position. sent: what you last sent
+// from the inbox, shown until the server sees the turn it started.
+const st = { data: null, sel: null, tab: null, showOther: false, picks: {}, notes: {}, drafts: {}, unfold: {}, sent: {}, openExplainers: {} };
 const $ = (s) => document.querySelector(s);
 
 // Builds elements without ever parsing data as HTML: everything shown comes from transcripts.
@@ -155,73 +155,38 @@ function linkify(text, i) {
   return out;
 }
 
-// The brief, in the current shape: a situation and a list of self-contained decisions. Older
-// briefs (asks, or a single question with options) are read into the same shape.
+// The session's questions as the server derives them (sessions.view).
 function briefOf(d) {
   if (!d) return null;
-  const fromAsk = (a) => ({
-    title: "",
-    question: a.question,
-    context: "",
-    facts: [],
-    options: (a.options ?? []).map((o) => ({ label: o.label, consequence: o.consequence ?? o.effect ?? "", reply: o.reply })),
-    recommended: a.recommended ?? a.recommended_option ?? 0,
-    reason: a.reason ?? a.recommendation ?? "",
-    quote: a.quote ?? "",
-  });
-  const decisions = Array.isArray(d.decisions)
-    ? d.decisions
-    : Array.isArray(d.asks)
-      ? d.asks.map(fromAsk)
-      : d.options
-        ? [fromAsk({ question: d.question || d.headline, options: d.options, recommended_option: d.recommended_option, recommendation: d.recommendation })]
-        : [];
-  return {
-    kind: d.kind,
-    source: d.source,
-    headline: d.headline,
-    situation: d.situation ?? d.context ?? "",
-    decisions: decisions.filter((x) => x?.options?.length),
-    background: Array.isArray(d.background) ? d.background : [],
-    missing: d.missing ?? "",
-    terms: Array.isArray(d.terms) ? d.terms : [],
-    elsewhere: (Array.isArray(d.open_items) ? d.open_items : []).filter((o) => o.status === "other_session" || o.status === "waiting_on_others"),
-  };
+  return { kind: d.kind, source: d.source, headline: d.headline, situation: d.situation ?? "", decisions: d.decisions ?? [], background: [], missing: "", terms: [], elsewhere: [] };
 }
-// Mid-turn: what you send is queued until the turn ends. Not when only background agents run:
-// the turn has ended (herdr still says working), and the session takes a reply at once.
-const busy = (i) => i.status === "working" && !i.backgroundWork;
-// Working on something you didn't just send (a background agent finished, it went on by itself):
-// its open decisions stay up, since nothing has answered them. What you send is queued.
-// A turn you started after the decisions were written is working on your answer: not this case.
-const answeredSinceBrief = (i) => Boolean(i.turnStartedAt && i.briefAt && Date.parse(i.turnStartedAt) > Date.parse(i.briefAt));
-const workingWithDecisions = (i) => i.inbox === "working" && !justSent(i) && !answeredSinceBrief(i) && (briefOf(i.decision)?.decisions.length ?? 0) > 0;
-const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i) || workingWithDecisions(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
+// The session's state comes from the server (blocked, working, reading, waiting, idle). Mid-turn,
+// what you send is queued until the turn ends.
+const busy = (i) => i.state === "working";
+const openCount = (i) => i.decision?.decisions?.length ?? 0;
+// Questions are shown whenever any are open, whatever the session is doing.
+const deciding = (i) => openCount(i) > 0 && !isWorking(i);
 
 // Picks: the option chosen per decision. Notes: your own words for a decision, which are the
 // answer on their own or are added to the picked option. The reply has one line per decision.
+// Stored by question id; read and written by the question's place in the list, which changes.
+function byAsk(store, i) {
+  const m = (store[i.sessionId] ??= {});
+  const ids = () => (i.decision?.decisions ?? []).map((d) => d.askId ?? `q:${d.question}`);
+  const idx = (k) => (typeof k === "string" && /^\d+$/.test(k) ? ids()[Number(k)] : null);
+  return new Proxy(m, {
+    get: (t, k) => (idx(k) ? t[idx(k)] : t[k]),
+    set: (t, k, v) => ((idx(k) ? (t[idx(k)] = v) : (t[k] = v)), true),
+    deleteProperty: (t, k) => (delete t[idx(k) ?? k], true),
+  });
+}
 function picksOf(i) {
-  return (st.picks[i.sessionId] ??= {});
+  return byAsk(st.picks, i);
 }
 function notesOf(i) {
-  return (st.notes[i.sessionId] ??= {});
+  return byAsk(st.notes, i);
 }
-// Partly answered: the decisions you've sent, by identity (indices shift when the brief changes),
-// with what you sent. The rest stay open while the session works on those.
-const decisionKey = (d) => d.askId ?? d.title ?? d.question;
-const sentFor = (i, n) => {
-  const p = st.partial[i.sessionId];
-  const d = p && briefOf(i.decision)?.decisions[n];
-  return d ? p.sent[decisionKey(d)] : undefined;
-};
-const partialOpen = (i) => {
-  const p = st.partial[i.sessionId];
-  if (!p || !i.decision) return false;
-  // Done once the session has replied and its brief has been rebuilt from that reply.
-  if (i.key !== p.key && i.inbox !== "working" && !i.refreshing) return false;
-  return briefOf(i.decision).decisions.some((d, n) => !sentFor(i, n) && !staleOf(i, n));
-};
-const answered = (i, n) => sentFor(i, n) !== undefined || picksOf(i)[n] !== undefined || Boolean(notesOf(i)[n]?.trim());
+const answered = (i, n) => picksOf(i)[n] !== undefined || Boolean(notesOf(i)[n]?.trim());
 function answerFor(i, d, n) {
   const k = picksOf(i)[n];
   const reply = k === undefined ? "" : d.options[k].reply;
@@ -295,7 +260,7 @@ function noteBox(i, d, n) {
 
 // Stale: a PR the decision acts on has merged or closed. Collapsed to what changed, with N/A
 // (which answers it by telling the session) unless you choose to look at it anyway.
-const staleOf = (i, n) => i.stale?.[n] ?? null;
+const staleOf = (i, n) => i.stale?.[i.decision?.decisions?.[n]?.askId] ?? null;
 const staleWords = (x) => `${x.ref.replace(/^[^/]+\//, "")} ${x.state === "MERGED" ? "merged" : "closed"} ${x.at ? `${ago(x.at)} ago` : ""}`.trim();
 function markNA(i, n) {
   const s = staleOf(i, n);
@@ -321,14 +286,10 @@ function staleFold(i, b, liveCount) {
   );
 }
 
-// Hide one decision until the agent brings it up again. Your answers to the ones after it move up
-// a place, since the brief drops it.
-async function hideAsk(i, d, n) {
-  const shift = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => Number(k) !== n).map(([k, v]) => [Number(k) > n ? Number(k) - 1 : Number(k), v]));
+// Hide one decision until the agent brings it up again.
+async function hideAsk(i, d) {
   try {
     await api("/api/hide-ask", { id: i.sessionId, ask: d.askId });
-    st.picks[i.sessionId] = shift(picksOf(i));
-    st.notes[i.sessionId] = shift(notesOf(i));
     toast(`hidden until the agent raises it again: ${d.title}`);
     refresh();
   } catch (e) {
@@ -350,14 +311,6 @@ function markAllNA(i) {
 // One decision, self-contained: question, what it's about, what bears on it, the options.
 // pos is where it's shown, which differs from n (its place in the brief) once stale ones move last.
 function decisionBlock(i, d, n, total, pos = n) {
-  const sentText = sentFor(i, n);
-  if (sentText !== undefined)
-    return h(
-      "section",
-      { class: "dec sent done", id: `dec-${n}` },
-      h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, h("span", { class: "title" }, linkify(d.title || d.question, i)), h("span", { class: "chosen" }, "✓ sent")),
-      h("p", { class: "sent-what" }, sentText),
-    );
   const stale = staleOf(i, n);
   const unfold = (st.unfold[i.sessionId] ??= {});
   if (stale && !unfold[n]) {
@@ -386,7 +339,7 @@ function decisionBlock(i, d, n, total, pos = n) {
   return h(
     "section",
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
-    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, explainControl(i, d), d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d, n) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
+    h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, explainControl(i, d), d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
@@ -447,9 +400,11 @@ function explainControl(i, d) {
 // The decide tab: the situation, then the decisions, then reference material.
 // Working: the session is on it (after your answer, or on its own). A spinner, a rotating word,
 // the time it's been at it, what you sent, and the way on to the next waiting session.
-const isWorking = (i) => !partialOpen(i) && !workingWithDecisions(i) && ((i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i));
-// Right after a send, until the session's last message changes (it may not show as working yet).
-const justSent = (i) => Boolean(st.sent[i.sessionId] && st.sent[i.sessionId].key === i.key && !isExplaining(i));
+// The working view: the session is on your answer and nothing else is open. With questions still
+// open, they stay up instead (with a working line).
+const isWorking = (i) => openCount(i) === 0 && (i.state === "working" || justSent(i));
+// Right after a send, until the server sees the turn it started.
+const justSent = (i) => Boolean(st.sent[i.sessionId] && Date.now() - st.sent[i.sessionId].at < 60_000 && !(i.turnStartedAt && Date.parse(i.turnStartedAt) >= st.sent[i.sessionId].at - 2000));
 const WORDS = ["thinking", "reading", "brewing", "churning", "noodling", "cooking", "herding", "untangling", "chewing on it", "tinkering", "spelunking", "pondering"];
 function workingView(i) {
   // The turn running now: from your last message in the transcript (herdr says working for as long
@@ -457,7 +412,7 @@ function workingView(i) {
   const mine = st.sent[i.sessionId];
   const fresh = mine && (!i.turnStartedAt || mine.at > Date.parse(i.turnStartedAt));
   const sent = fresh ? mine : i.lastPrompt ? { text: i.lastPrompt } : null;
-  const since = fresh ? mine.at : i.turnStartedAt ? Date.parse(i.turnStartedAt) : (st.workingSince[i.sessionId] ??= Date.now());
+  const since = fresh ? mine.at : i.turnStartedAt ? Date.parse(i.turnStartedAt) : Date.now();
   const after = ordered().find((x) => isOpen(x) && x.sessionId !== i.sessionId);
   return h(
     "div",
@@ -465,7 +420,7 @@ function workingView(i) {
     // Drawn at their current values, so a redraw while it works doesn't reset them.
     h("div", { class: "work-line" }, h("span", { class: "spin", "data-spin": "1" }, FRAMES[tick % FRAMES.length]), h("span", { class: "word", "data-word": "1" }, currentWord()), h("span", { class: "elapsed", "data-since": String(since) }, elapsedText(since))),
     h("h1", { class: "plain" }, i.title),
-    h("p", { class: "note" }, sent ? "working on your answer. This page turns into its next decision when it has one." : "working. This page turns into its next decision when it has one."),
+    h("p", { class: "note" }, i.answering || fresh ? "working on your answer. This page turns into its next decision when it has one." : "working. This page turns into its next decision when it has one."),
     sent ? h("div", { class: "you-sent" }, h("div", { class: "label" }, "you sent"), h("pre", {}, sent.text)) : null,
     after
       ? h("p", { class: "next-up" }, h("span", { class: "dim" }, "next waiting "), h("a", { href: "#", onclick: (e) => (e.preventDefault(), select(after.sessionId)) }, after.decision?.headline ?? after.title), h("kbd", {}, "n"))
@@ -476,8 +431,8 @@ function workingView(i) {
 function decideView(i) {
   const d = i.decision;
   if (isWorking(i)) return workingView(i);
-  if (i.inbox === "pending") return h("p", { class: "note" }, h("span", { class: "spinner" }), "reading this session…");
-  if (i.inbox === "error") return h("p", { class: "note bad" }, `couldn't read this session: ${i.error}`);
+  if (i.inbox === "pending") return h("p", { class: "note" }, h("span", { class: "spinner" }), "reading the latest turn…");
+  if (i.inbox === "error") return h("p", { class: "note bad" }, `couldn't read the latest turn: ${i.error} · `, h("a", { href: "#", onclick: (e) => (e.preventDefault(), reread(i)) }, "try again"));
   if (!d) return h("div", { class: "lead" }, h("h1", { class: "plain" }, i.title), h("p", { class: "note" }, i.inbox === "working" ? "working, nothing to decide yet" : "nothing to decide"));
   const b = briefOf(d);
   const total = b.decisions.length;
@@ -493,11 +448,8 @@ function decideView(i) {
     h(
       "header",
       { class: "lead" },
-      h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), h("span", { class: "dim", title: b.source === "session" ? "The session filed this brief itself" : "Summarized from the session's transcript" }, b.source === "session" ? "brief from the session" : b.source === "list" ? "from the session's open asks" : "summarized from the transcript")),
+      h("div", { class: "kind" }, h("span", { class: `k ${b.kind}` }, String(b.kind).replace("_", " ")), i.hiddenCount ? h("span", { class: "dim" }, `${i.hiddenCount} hidden`) : null),
       ...statusLines(i),
-      i.refreshing ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), i.refreshReason === "reread" ? "re-reading…" : i.refreshReason === "rules" ? "updating: re-reading this session with the new rules" : "updating: this brief is from before the session's latest message") : null,
-      i.refreshFailed ? h("p", { class: "note bad" }, `couldn't refresh this brief (${i.error}); showing the last one`) : null,
-      partialOpen(i) ? h("p", { class: "refreshing" }, busy(i) ? h("span", { class: "spinner" }) : null, `sent ${Object.keys(st.partial[i.sessionId].sent).length}; ${busy(i) ? "the session is working on those. Answer the rest when you're ready: it's queued until the session's turn ends." : "answer the rest when you're ready."}`) : null,
       b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
       b.missing ? h("p", { class: "missing" }, h("span", { class: "bang" }, "!"), h("span", {}, linkify(b.missing, i))) : null,
     ),
@@ -669,7 +621,7 @@ function renderMain() {
       { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
       h("button", { class: "btn ghost", type: "button", onclick: () => whatsNext(i), title: "Clear these decisions and ask the session what's next (any it raises again come back)" }, h("span", { class: "ico" }, "⟲"), h("span", { class: "lbl" }, "what's next?")),
-      h("button", { class: "btn ghost", type: "button", onclick: (e) => reread(i, e.shiftKey), title: "Read the latest turn again, if the decisions look wrong (seconds). Shift-click: rebuild from the whole session (minutes)" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
+      h("button", { class: "btn ghost", type: "button", onclick: () => reread(i), title: "Read the latest turn again, if the questions look wrong" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("dismiss", i, "dismissed until it says something new"), title: "Dismiss until the session says something new" }, h("span", { class: "ico" }, "✕"), h("span", { class: "lbl" }, "dismiss")),
     ),
@@ -736,14 +688,13 @@ function mainSlots(main) {
 function statusLines(i) {
   const open = (e) => (e.preventDefault(), act("focus", i, "opened in herdr"));
   return [
-    i.status === "blocked" && !i.explainPaused ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
+    i.state === "blocked" ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
     i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; its turn has ended, so what you send runs now") : null,
-    workingWithDecisions(i) && !partialOpen(i)
-      ? h("p", { class: "status" }, h("span", { class: "spinner" }), `the session is working${i.turnStartedAt ? ` (${elapsedText(Date.parse(i.turnStartedAt))})` : ""}; these are still open. What you send is queued until its turn ends.`)
+    i.state === "working"
+      ? h("p", { class: "status" }, h("span", { class: "spinner" }), `${i.answering ? "working on your answer" : "the session is working"}${i.turnStartedAt ? ` (${elapsedText(Date.parse(i.turnStartedAt))})` : ""}; these are still open. What you send is queued until its turn ends.`)
       : null,
-    i.explainPaused && isExplaining(i)
-      ? h("p", { class: "status paused" }, "! the explainer is paused on a permission prompt in the session · ", h("a", { href: "#", onclick: open }, "open in herdr"))
-      : null,
+    i.state === "reading" ? h("p", { class: "refreshing" }, h("span", { class: "spinner" }), "reading the latest turn; these may change") : null,
+    i.error && i.state !== "reading" ? h("p", { class: "note bad" }, `couldn't read the latest turn: ${i.error} · `, h("a", { href: "#", onclick: (e) => (e.preventDefault(), reread(i)) }, "try again")) : null,
   ].filter(Boolean);
 }
 
@@ -754,30 +705,17 @@ async function send(i, text) {
   if (sending) return;
   sending = true;
   const queued = busy(i);
-  const b = i.decision ? briefOf(i.decision) : null;
+  // The questions this reply answers: they close as it's sent.
+  const askIds = (i.decision?.decisions ?? []).filter((d, n) => d.askId && answered(i, n)).map((d) => d.askId);
   try {
-    // The server refuses a send to a working session unless told it's meant; it is here.
-    await api("/api/send", { id: i.sessionId, text, queue: i.status === "working" });
+    await api("/api/send", { id: i.sessionId, text, askIds });
     toast(queued ? `Queued for ${i.title}; it runs when its turn ends` : `Sent to ${i.title}`);
-    // Answered some, not all: keep the rest open while the session works on these.
-    if (b?.decisions.length) {
-      const prev = st.partial[i.sessionId];
-      const sent = { ...(prev && partialOpen(i) ? prev.sent : {}) };
-      b.decisions.forEach((d, n) => {
-        const a = answerFor(i, d, n);
-        if (a) sent[decisionKey(d)] = a;
-      });
-      const left = b.decisions.some((d, n) => sent[decisionKey(d)] === undefined && !staleOf(i, n));
-      if (left) st.partial[i.sessionId] = { sent, key: i.key, at: Date.now() };
-      else delete st.partial[i.sessionId];
-    }
     delete st.picks[i.sessionId];
     delete st.drafts[i.sessionId];
     delete st.notes[i.sessionId];
-    // Stay here: the page shows the session working on what you sent, and turns into its next
-    // decision when it has one. Moving on is yours: herdr's focus, or "next waiting".
-    st.sent[i.sessionId] = { text, at: Date.now(), key: i.key };
-    st.workingSince[i.sessionId] = Date.now();
+    // Stay here: the page shows the session working on what you sent (or the questions still
+    // open), and turns into its next decision when it has one.
+    st.sent[i.sessionId] = { text, at: Date.now() };
     st.herdrOn = null;
     render();
     refresh();
@@ -911,9 +849,8 @@ async function whatsNext(i) {
     delete st.picks[i.sessionId];
     delete st.notes[i.sessionId];
     delete st.drafts[i.sessionId];
-    delete st.partial[i.sessionId];
     // Shows the session working on it, as after any send.
-    st.sent[i.sessionId] = { text: r.text, at: Date.now(), key: i.key };
+    st.sent[i.sessionId] = { text: r.text, at: Date.now() };
     render();
     refresh();
   } catch (e) {
@@ -921,10 +858,10 @@ async function whatsNext(i) {
   }
 }
 
-async function reread(i, full) {
+async function reread(i) {
   try {
-    await api("/api/reread", { id: i.sessionId, full });
-    toast(full ? "rebuilding from the whole session; this takes a few minutes" : "re-reading the latest turn");
+    await api("/api/reread", { id: i.sessionId });
+    toast("reading the latest turn again");
   } catch (e) {
     toast(e.message, true);
   }
@@ -967,7 +904,6 @@ async function refresh() {
     const j = JSON.stringify(data.items);
     st.data = data;
     // A session that stopped working starts its next elapsed timer from zero.
-    for (const x of data.items) if (x.status !== "working" && !justSent(x)) delete st.workingSince[x.sessionId];
     if (!st.sel || !data.items.some((i) => i.sessionId === st.sel)) {
       const fromHash = location.hash.match(/s=([\w-]+)/)?.[1];
       const pick = data.items.find((i) => i.sessionId === fromHash || i.sessionId?.startsWith(fromHash || "\0")) ?? null;

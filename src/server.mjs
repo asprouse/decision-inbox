@@ -5,12 +5,11 @@
 //   /api/...     inbox actions (needs the token the inbox page carries)
 // The server also keeps herdr's sidebar current with each session's open decision.
 import { randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, watch } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { HOME, HOST, PORT, PUBLIC_URL, ROOT } from "./config.mjs";
-import * as calibrate from "./calibrate.mjs";
 import * as explainers from "./explainers.mjs";
 import * as herdr from "./herdr.mjs";
 import { herdrEvents } from "./herdr-events.mjs";
@@ -87,12 +86,11 @@ export async function serve() {
     }
     live.scanning = true;
     try {
-      // Show sessions right away; briefs for changed sessions arrive when classified.
-      live.items = await inbox.scan({ classifyNew: false });
+      // Show sessions right away; each session's update goes out as soon as it's done.
+      live.items = await inbox.scan({ advance: false });
       live.items = await inbox.scan({
-        // A session's new brief goes out when it's ready, not when the slowest session is.
         onProgress: async () => {
-          live.items = await inbox.scan({ classifyNew: false });
+          live.items = await inbox.scan({ advance: false });
           await inbox.publish(live.items);
           broadcast("changed", { scannedAt: new Date().toISOString() });
         },
@@ -123,6 +121,18 @@ export async function serve() {
     clearTimeout(soon);
     soon = setTimeout(rescan, 800);
   });
+  // The plugin's hooks append a line per turn start, turn end and permission prompt to
+  // ~/.decision-inbox/events/: a scan right away instead of waiting for herdr's status to change.
+  const spool = join(HOME, "events");
+  await mkdir(spool, { recursive: true });
+  try {
+    watch(spool, () => {
+      clearTimeout(soon);
+      soon = setTimeout(rescan, 300);
+    });
+  } catch (e) {
+    console.error(`can't watch ${spool}: ${e.message}`);
+  }
   herdr
     .listAgents()
     .then((agents) => (live.focusedPane = agents.find((a) => a.focused)?.pane_id ?? null))
@@ -144,7 +154,7 @@ export async function serve() {
   }
 
   async function act(body) {
-    const items = live.items.length ? live.items : await inbox.scan({ classifyNew: false });
+    const items = live.items.length ? live.items : await inbox.scan({ advance: false });
     const item = inbox.find(items, body.id);
     if (!item) throw Object.assign(new Error(`no session ${body.id}`), { status: 404 });
     return item;
@@ -155,20 +165,20 @@ export async function serve() {
     "POST /api/rescan": async () => (await rescan(), snapshot()),
     "POST /api/send": async (b) => {
       const item = await act(b);
-      await inbox.answer(item, { text: b.text, queue: Boolean(b.queue) });
-      await inbox.dismiss(item);
+      await inbox.answer(item, { text: String(b.text ?? ""), askIds: Array.isArray(b.askIds) ? b.askIds.map(String) : [] });
+      live.items = await inbox.scan({ advance: false });
       rescan();
       return { ok: true };
     },
     // Rescan right away so the inbox shows the request (and the session working) without waiting.
     "POST /api/explain": async (b) => {
       await inbox.requestExplain(await act(b), { askId: b.ask, title: String(b.title ?? ""), question: String(b.question ?? "") });
-      live.items = await inbox.scan({ classifyNew: false });
+      live.items = await inbox.scan({ advance: false });
       return snapshot();
     },
     "POST /api/hide-ask": async (b) => (await inbox.hideAsk(await act(b), String(b.ask)), rescan(), { ok: true }),
     "POST /api/whats-next": async (b) => (await inbox.whatsNext(await act(b)), rescan(), { ok: true, text: inbox.WHATS_NEXT }),
-    "POST /api/reread": async (b) => (await inbox.reread(await act(b), { full: Boolean(b.full) }), rescan(), { ok: true }),
+    "POST /api/reread": async (b) => (await inbox.reread(await act(b)), rescan(), { ok: true }),
     "POST /api/dismiss": async (b) => (await inbox.dismiss(await act(b)), rescan(), { ok: true }),
     "POST /api/snooze": async (b) => (await inbox.snooze(await act(b), Number(b.minutes || 60)), rescan(), { ok: true }),
     // Shows a session in the inbox windows that are already open. The CLI uses the count to
@@ -177,12 +187,6 @@ export async function serve() {
       broadcast("goto", { sessionId: b.sessionId ?? null });
       return { windows: clients.size };
     },
-    // The answer key: fixtures with their drafts, and saving what you reviewed.
-    "GET /api/eval": async () => calibrate.state(),
-    "GET /api/eval/missed": async () => calibrate.missedState(),
-    "POST /api/eval/answer": async (b) => ({ answers: await calibrate.saveAnswer(b.ref, b.answer, b.note) }),
-    "POST /api/eval/rule": async () => ({ rule: await calibrate.draftRule() }),
-    "POST /api/eval/rule/save": async (b) => ({ rule: await calibrate.saveRule(b.rule ?? "") }),
     "POST /api/focus": async (b) => (await herdr.focus((await act(b)).pane), { ok: true }),
   };
 
@@ -214,11 +218,6 @@ export async function serve() {
         if (!handler) return json(res, 404, { error: "no such endpoint" });
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         return json(res, 200, await handler(body));
-      }
-
-      if (path === "/eval" || path === "/eval/") {
-        const html = (await readFile(join(ROOT, "web", "eval.html"), "utf8")).replace("{{token}}", token);
-        return send(res, 200, TYPES[".html"], html, { "cache-control": "no-store" });
       }
 
       if (path === "/" || path === "/index.html") {

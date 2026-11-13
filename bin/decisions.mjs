@@ -9,7 +9,6 @@ import { HOME, PUBLIC_URL, ROOT } from "../src/config.mjs";
 import * as explainers from "../src/explainers.mjs";
 import * as herdr from "../src/herdr.mjs";
 import * as inbox from "../src/inbox.mjs";
-import { recentContext } from "../src/transcript.mjs";
 
 const HELP = `decisions — what your herdr Claude sessions are waiting on you to decide
 
@@ -20,22 +19,13 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
                                 has focused; --tab: a normal browser tab; --print: only print the URL)
 
   decisions list [--json] [--all] [--cached]
-                                scan sessions and list open decisions
-  decisions show <id>           one decision in full (id = pane id like w6:p1, or session id prefix)
-  decisions context <id> [n]    the last n exchanges of that session (default 6)
-  decisions send <id> <text>    send a reply to an idle session
-  decisions explain <id>        ask that session to write an explainer for its decision
-  decisions dismiss <id>        hide until the session says something new
+                                scan sessions and list their open questions (--cached: no model calls)
+  decisions show <id>           one session in full (id = pane id like w6:p1, or session id prefix)
+  decisions send <id> <text>    send a reply to a session
+  decisions explain <id> [n]    ask that session for an explainer of its nth open question (default 1)
+  decisions dismiss <id>        hide until the session finishes another turn
   decisions snooze <id> [min]   hide for a while (default 60 minutes)
   decisions focus <id>          switch herdr to that session
-  decisions walk                open the walkthrough agent in herdr's "Decisions" workspace
-  decisions log                 what you've decided and sent
-
-  decisions eval snapshot <session…>
-                                freeze sessions as answer-key fixtures (eval/fixtures/, not in git)
-  decisions eval key [fixture…] build the key with the strongest model: three readings plus the
-                                existing draft, merged; disagreements flagged for you to settle
-  decisions eval list           fixtures, with their drafts and reviewed keys
 
   decisions explainer new "<title>" [--decision <id>] [--session <id>] [--ask <id>] [--eyebrow <text>]
                                 start an explainer page; prints its file and URL
@@ -61,7 +51,7 @@ const cmd = pos.shift() || "help";
 
 async function item(ref) {
   if (!ref) die("missing <id>");
-  const items = await inbox.scan({ classifyNew: false });
+  const items = await inbox.scan({ advance: false });
   return inbox.find(items, ref) || die(`no session matches ${ref}`);
 }
 
@@ -78,21 +68,18 @@ function ago(iso) {
 
 function printItem(i, full = false) {
   const d = i.decision;
-  console.log(`[${i.id}] ${i.repo} — ${i.title}  (${i.status}, waiting ${ago(i.waitingSince)}${d ? `, ${d.urgency}` : ""})`);
+  console.log(`[${i.id}] ${i.repo} — ${i.title}  (${i.state}, ${i.status}${i.waitingSince ? `, waiting ${ago(i.waitingSince)}` : ""})`);
   if (!d) return console.log(`  ${i.inbox}${i.error ? `: ${i.error}` : ""}`);
-  console.log(`  ${d.kind.toUpperCase()}: ${d.headline}`);
+  console.log(`  ${d.headline}`);
   if (!full) return;
-  if (d.situation ?? d.context) console.log(`\n  ${d.situation ?? d.context}`);
-  const decisions = d.decisions ?? [{ title: "", question: d.question, context: "", facts: [], options: d.options ?? [], recommended: d.recommended_option, reason: d.recommendation }];
-  decisions.forEach((x, n) => {
-    console.log(`\n  ${decisions.length > 1 ? `${n + 1}/${decisions.length} ` : ""}${x.title ? `[${x.title}] ` : ""}${x.question}`);
+  if (d.situation) console.log(`\n  ${d.situation}`);
+  d.decisions.forEach((x, n) => {
+    console.log(`\n  ${d.decisions.length > 1 ? `${n + 1}/${d.decisions.length} ` : ""}${x.title ? `[${x.title}] ` : ""}${x.question}`);
     if (x.context) console.log(`  ${x.context}`);
     for (const f of x.facts ?? []) console.log(`   • ${f}`);
     x.options.forEach((o, k) => console.log(`   ${k + 1}. ${o.label}${x.recommended === k + 1 ? " (recommended)" : ""}${o.consequence ? ` — ${o.consequence}` : ""}\n      → ${o.reply}`));
     if (x.reason) console.log(`   why: ${x.reason}`);
   });
-  if (d.missing) console.log(`\n  Not in the session: ${d.missing}`);
-  console.log(`\n  Decision id: ${i.decisionId}`);
 }
 
 async function apiPost(path, body) {
@@ -193,11 +180,11 @@ const commands = {
     let n = 0;
     const json = flags.has("--json");
     const items = await inbox.scan({
-      classifyNew: !flags.has("--cached"),
-      onProgress: () => !json && process.stderr.write(`\rclassifying… ${++n}`),
+      advance: !flags.has("--cached"),
+      onProgress: () => !json && process.stderr.write(`\rreading… ${++n}`),
     });
     if (n && !json) process.stderr.write("\r\x1b[K");
-    const shown = flags.has("--all") ? items : items.filter((i) => ["open", "error"].includes(i.inbox));
+    const shown = flags.has("--all") ? items : items.filter((i) => ["open", "next", "error"].includes(i.inbox));
     if (json) return console.log(JSON.stringify(shown, null, 2));
     if (!shown.length) return console.log("Inbox zero. Nothing is waiting on you.");
     for (const i of shown) printItem(i);
@@ -208,10 +195,6 @@ const commands = {
     flags.has("--json") ? console.log(JSON.stringify(i, null, 2)) : printItem(i, true);
   },
 
-  async context() {
-    const i = await item(pos[0]);
-    console.log(await recentContext(i.sessionId, i.cwd, Number(pos[1] || 6)));
-  },
 
   async send() {
     const i = await item(pos[0]);
@@ -222,8 +205,10 @@ const commands = {
 
   async explain() {
     const i = await item(pos[0]);
-    await inbox.requestExplain(i);
-    console.log(`asked ${i.id} (${i.title}) for an explainer of decision ${i.decisionId}`);
+    const d = i.decision?.decisions?.[Number(pos[1] || 1) - 1];
+    if (!d?.askId) die(`${i.title} has no open question ${pos[1] || 1}`);
+    await inbox.requestExplain(i, { askId: d.askId, title: d.title, question: d.question });
+    console.log(`asked ${i.id} (${i.title}) for an explainer of "${d.title}"`);
   },
 
   async dismiss() {
@@ -242,59 +227,8 @@ const commands = {
     await herdr.focus((await item(pos[0])).pane);
   },
 
-  async walk() {
-    const { workspace, started } = await inbox.openWalkthrough();
-    console.log(`${started ? "started" : "switched to"} the walkthrough agent in workspace ${workspace}`);
-  },
 
-  async log() {
-    const { log = [] } = await inbox.loadState();
-    for (const e of log.slice(-30)) console.log(`${e.at.slice(0, 16).replace("T", " ")}  ${e.title}\n  Q: ${e.question}\n  → ${e.sent}\n`);
-  },
 
-  async eval() {
-    const sub = pos.shift();
-    const ev = await import("../src/evalset.mjs");
-    if (sub === "snapshot") {
-      if (!pos.length) die("give the sessions to freeze, e.g. decisions eval snapshot w4:p1 w5:p1");
-      for (const x of await ev.snapshot(pos)) console.log(`${x.name}  (${x.historyChars} chars)\n  ${x.dir}`);
-    } else if (sub === "list") {
-      for (const f of await ev.list()) console.log(`${f.name}  draft: ${f.draft ? f.draft.items.length + " items" : "none"}  key: ${f.reviewed ? f.key.items.length + " items, reviewed" : "not reviewed"}`);
-    } else if (sub === "key") {
-      // The strongest model's key: three readings plus the existing draft, merged and flagged.
-      const { buildKey, KEY_MODEL } = await import("../src/evalkey.mjs");
-      const names = pos.length ? pos : (await ev.list()).map((f) => f.name);
-      for (const name of names) {
-        console.log(`${name} (${KEY_MODEL})`);
-        const k = await buildKey(name);
-        const flagged = k.items.filter((x) => x.flags.length).length;
-        console.log(`  → ${k.items.length} items, ${k.items.length - flagged} agreed by all, ${flagged} flagged for you, $${k.cost.toFixed(2)}`);
-      }
-    } else if (sub === "run") {
-      const { run } = await import("../src/evalrun.mjs");
-      const { stamp, results } = await run({ only: pos });
-      console.log(`results in eval/results/${stamp}`);
-      const ok = results.filter((r) => !r.error);
-      for (const err of results.filter((r) => r.error)) console.log(`  error: ${err.error.slice(0, 160)}`);
-      for (const variant of [...new Set(ok.map((r) => r.variant))]) {
-        const rs = ok.filter((r) => r.variant === variant);
-        const sum = (f) => rs.reduce((a, r) => a + f(r), 0);
-        console.log(`${variant}: must ${sum((r) => r.mustHit)}/${sum((r) => r.must)} · recent must ${sum((r) => r.recentHit)}/${sum((r) => r.recent)} · not shown ${sum((r) => r.notShown.length)} · off-key ${sum((r) => r.offKey.length)} · ${(sum((r) => r.decisions) / rs.length).toFixed(1)} decisions/brief · ${(sum((r) => r.secs) / rs.length).toFixed(0)}s/brief · $${(sum((r) => r.cost) / rs.length).toFixed(2)}/brief`);
-      }
-    } else if (sub === "apply") {
-      const { applyRule } = await import("../src/evalkey.mjs");
-      const { list } = await import("../src/evalset.mjs");
-      const rule = await (await import("node:fs/promises")).readFile(new URL("../eval/rule.md", import.meta.url), "utf8");
-      const names = pos.length ? pos : (await list()).map((f) => f.name);
-      await Promise.all(names.map((n) => applyRule(n, rule)));
-    } else if (sub === "missed") {
-      const { makeMissedCards } = await import("../src/calibrate.mjs");
-      for (const c of await makeMissedCards(pos[0])) console.log(`- ${c.item}  (${c.session}; ${c.missed}; ${c.age ? `last raised ${c.age.hoursAgo}h before, ${c.age.promptsAfter} of your prompts since, raised ${c.age.raisedTimes}×` : "age unknown"})`);
-    } else if (sub === "cards") {
-      const { makeCards } = await import("../src/calibrate.mjs");
-      for (const c of await makeCards()) console.log(`- [${c.kind}] ${c.item}  (${c.session})`);
-    } else die("eval snapshot <session…> | key [fixture…] | cards | list");
-  },
 
   async explainer() {
     const sub = pos.shift();

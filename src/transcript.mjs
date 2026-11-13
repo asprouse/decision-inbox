@@ -1,5 +1,6 @@
-// Reads Claude Code transcripts (~/.claude/projects/<cwd-slug>/<session>.jsonl)
-// and pulls out the last turn: what you asked, and what the agent said back.
+// Reads Claude Code transcripts (~/.claude/projects/<cwd-slug>/<session>.jsonl) into turns: each
+// prompt you typed, what the agent wrote back, and whether the turn has ended. These are the facts
+// everything else is built on; nothing here calls a model.
 import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -67,9 +68,9 @@ export async function readEntries(path) {
   return c;
 }
 
-// Keeps what the inbox reads: prompts, the agent's text, tool calls (inputs capped) and which
+// Keeps prompts, the agent's text, tool calls (inputs capped; question widgets whole) and which
 // calls have results. Drops tool output, thinking, snapshots and other bookkeeping.
-const KEEP_INPUT = /request_decision$|^AskUserQuestion$|^ExitPlanMode$/;
+const WIDGETS = /^(AskUserQuestion|ExitPlanMode)$/;
 function slimEntry(e) {
   if (e.type !== "user" && e.type !== "assistant") return null;
   const c = e.message?.content;
@@ -79,10 +80,7 @@ function slimEntry(e) {
       .map((b) => {
         if (b.type === "text") return { type: "text", text: b.text };
         if (b.type === "tool_result") return { type: "tool_result", tool_use_id: b.tool_use_id };
-        if (b.type === "tool_use") {
-          const input = KEEP_INPUT.test(b.name) ? b.input : JSON.stringify(b.input ?? {}).slice(0, 3000);
-          return { type: "tool_use", id: b.id, name: b.name, input };
-        }
+        if (b.type === "tool_use") return { type: "tool_use", id: b.id, name: b.name, input: WIDGETS.test(b.name) ? b.input : JSON.stringify(b.input ?? {}).slice(0, 2000) };
         return null;
       })
       .filter(Boolean);
@@ -90,6 +88,7 @@ function slimEntry(e) {
   return {
     type: e.type,
     uuid: e.uuid,
+    promptId: e.promptId,
     timestamp: e.timestamp,
     isSidechain: e.isSidechain,
     isMeta: e.isMeta,
@@ -98,8 +97,8 @@ function slimEntry(e) {
   };
 }
 
-// A user entry is a real prompt: typed by you, not a tool result, injected meta text, or a
-// system message such as a background task's notification (promptSource "system").
+// A user entry is a prompt: typed by you (or sent from the inbox), not a tool result, injected
+// meta text, or a system message such as a background task's notification.
 function promptText(entry) {
   if (entry.type !== "user" || entry.isSidechain || entry.isMeta || entry.promptSource === "system") return null;
   const c = entry.message?.content;
@@ -113,34 +112,33 @@ function promptText(entry) {
   return text;
 }
 
+// A turn the inbox asked for (an explainer) or /explain: not an answer, and asks nothing.
 export const isExplainPrompt = (text) =>
   /^\[decision-inbox explain /.test(text) || /<command-name>\/(decisions:)?explain<\/command-name>/.test(text) || /^\/(decisions:)?explain\b/.test(text);
 
-// The brief a session filed with the decisions plugin's request_decision tool, if it did this turn.
-function filedBrief(turn) {
-  for (let i = turn.length - 1; i >= 0; i--) {
-    const c = turn[i].message?.content;
-    if (turn[i].type !== "assistant" || turn[i].isSidechain || !Array.isArray(c)) continue;
-    const call = c.findLast?.((b) => b.type === "tool_use" && /request_decision$/.test(b.name));
-    // Sessions on an older plugin file one question with options; that's one decision. It's only
-    // shown until the list has read the turn, which works from the transcript whatever the shape.
-    const b = call?.input;
-    if (b?.headline && Array.isArray(b.decisions)) return b;
-    if (b?.headline && b.question && Array.isArray(b.options))
-      return { ...b, decisions: [{ title: b.headline, question: b.question, context: b.context ?? "", facts: b.terms ?? [], options: b.options.map((o) => ({ label: o.label, consequence: o.consequence ?? o.effect ?? "", reply: o.reply ?? o.label })), recommended: b.recommended_option ?? 0, reason: b.recommendation ?? "", quote: "", refs: [] }] };
+// The agent's words in an entry, with a question widget's content written out.
+function agentText(entry) {
+  if (entry.type !== "assistant" || entry.isSidechain || !Array.isArray(entry.message?.content)) return "";
+  return entry.message.content
+    .map((b) => (b.type === "text" ? b.text : b.type === "tool_use" && WIDGETS.test(b.name) ? `[asks with a ${b.name} widget] ${JSON.stringify(b.input).slice(0, 4000)}` : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+// The closing message: the text after the turn's last tool call, the part written for you.
+function finalMessage(entries) {
+  let parts = [];
+  for (const e of entries) {
+    if (e.type !== "assistant" || e.isSidechain || !Array.isArray(e.message?.content)) continue;
+    for (const b of e.message.content) {
+      if (b.type === "tool_use" && !WIDGETS.test(b.name)) parts = [];
+      else if (b.type === "text" && b.text.trim()) parts.push(b.text);
+    }
   }
-  return null;
+  return parts.join("\n\n");
 }
 
-function assistantText(entry) {
-  if (entry.type !== "assistant" || entry.isSidechain) return "";
-  const c = entry.message?.content;
-  if (!Array.isArray(c)) return "";
-  return c.filter((b) => b.type === "text").map((b) => b.text).join("\n");
-}
-
-// The last tool call in the turn that has no result yet: what a blocked session is waiting on
-// (a permission prompt, or an AskUserQuestion / ExitPlanMode widget).
+// The tool call a stopped session is waiting on: the last one with no result yet.
 function pendingTool(entries) {
   const answered = new Set();
   for (const e of entries) {
@@ -156,132 +154,46 @@ function pendingTool(entries) {
   return null;
 }
 
-// Pending AskUserQuestion / ExitPlanMode calls are decisions rendered as widgets.
-function pendingToolAsk(entries) {
-  const answered = new Set();
-  for (const e of entries) {
-    const c = e.message?.content;
-    if (e.type === "user" && Array.isArray(c)) for (const b of c) if (b.type === "tool_result") answered.add(b.tool_use_id);
-  }
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const c = entries[i].message?.content;
-    if (entries[i].type !== "assistant" || !Array.isArray(c)) continue;
-    for (const b of c) {
-      if (b.type === "tool_use" && ["AskUserQuestion", "ExitPlanMode"].includes(b.name) && !answered.has(b.id)) {
-        return { tool: b.name, input: b.input };
-      }
-    }
-  }
-  return null;
-}
-
-export async function lastTurn(sessionId, cwd) {
+// The session as turns. A turn starts at a prompt and runs until the next one. Its end (endKey)
+// is the uuid of its last main-thread entry once that is the agent's end_turn; a turn that goes
+// on after a background agent reports back ends again, with a new endKey.
+export async function sessionTurns(sessionId, cwd) {
   const path = await findTranscript(sessionId, cwd);
   if (!path) return null;
   const { entries, title, branch } = await readEntries(path);
-
-  let promptIdx = -1;
-  // An /explain turn explains the decision before it; it isn't a new decision.
-  let explainIdx = -1;
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
+  const turns = [];
+  let cur = null;
+  for (const e of entries) {
     const p = promptText(e);
-    if (!p) continue;
-    if (isExplainPrompt(p)) {
-      if (explainIdx < promptIdx) explainIdx = i;
-    } else {
-      promptIdx = i;
-    }
+    if (p) {
+      cur = { key: e.promptId ?? e.uuid, prompt: p, at: e.timestamp, explain: isExplainPrompt(p), entries: [] };
+      turns.push(cur);
+    } else if (cur) cur.entries.push(e);
   }
-  const end = explainIdx > promptIdx ? explainIdx : entries.length;
-
-  const turn = entries.slice(promptIdx + 1, end);
-  const said = finalMessage(turn) || turn.map(assistantText).filter(Boolean).join("\n\n");
-  const lastMsg = entries.slice(0, end).reverse().find((e) => (e.type === "assistant" || e.type === "user") && !e.isSidechain);
-
+  const out = turns.map((t, n) => {
+    const main = t.entries.filter((e) => !e.isSidechain);
+    const last = main.at(-1);
+    const ended = n < turns.length - 1 || (last?.type === "assistant" && last.message?.stop_reason === "end_turn");
+    return {
+      key: t.key,
+      prompt: t.prompt,
+      at: t.at,
+      explain: t.explain,
+      ended,
+      endKey: ended ? (last?.uuid ?? t.key) : null,
+      endedAt: ended ? (last?.timestamp ?? t.at) : null,
+      text: main.map(agentText).filter(Boolean).join("\n\n"),
+      final: finalMessage(main),
+    };
+  });
+  const lastTurn = turns.at(-1);
   return {
     path,
     title,
     branch,
-    history: conversation(entries.slice(0, end)),
-    parts: conversationParts(entries.slice(0, end)),
-    prompt: promptIdx >= 0 ? promptText(entries[promptIdx]) : null,
-    // When your last message was sent: the current turn's start.
-    promptAt: promptIdx >= 0 ? entries[promptIdx].timestamp : null,
-    said,
-    pendingAsk: pendingToolAsk(turn),
-    pendingTool: pendingTool(turn),
-    brief: filedBrief(turn),
-    // The main conversation finished its turn, even if background agents are still running.
-    turnEnded: lastMsg?.type === "assistant" && lastMsg.message?.stop_reason === "end_turn",
-    // The session is in an explain turn for this decision (asked after the last real prompt).
-    explaining: explainIdx > promptIdx,
-    lastUuid: lastMsg?.uuid ?? null,
-    lastAt: lastMsg?.timestamp ?? null,
+    turns: out,
+    // What a blocked session is stopped on, from the turn that's running.
+    pendingTool: lastTurn && !out.at(-1).ended ? pendingTool(lastTurn.entries) : null,
+    lastAt: entries.at(-1)?.timestamp ?? null,
   };
-}
-
-// The agent's closing message: its text after the turn's last tool call. That's the part written
-// for you; earlier text in the turn is narration between steps.
-function finalMessage(turn) {
-  let parts = [];
-  for (const e of turn) {
-    if (e.type !== "assistant" || e.isSidechain || !Array.isArray(e.message?.content)) continue;
-    for (const b of e.message.content) {
-      if (b.type === "tool_use") parts = [];
-      else if (b.type === "text" && b.text.trim()) parts.push(b.text);
-    }
-  }
-  return parts.join("\n\n");
-}
-
-// The conversation as messages, each with the uuid of the entry it came from: what the list of
-// open asks is built from, a few new messages at a time.
-export function conversationParts(entries) {
-  const parts = [];
-  for (const e of entries) {
-    const p = promptText(e);
-    if (p && !isExplainPrompt(p)) parts.push({ uuid: e.uuid, who: "engineer", text: p });
-    // Questions asked with a widget (AskUserQuestion, a plan to approve) are asks too, and so is a
-    // brief the session filed with request_decision: the list merges it with what it already has.
-    const asked = e.type === "assistant" && !e.isSidechain && Array.isArray(e.message?.content) ? e.message.content.filter((b) => b.type === "tool_use" && (["AskUserQuestion", "ExitPlanMode"].includes(b.name) || /request_decision$/.test(b.name))) : [];
-    const a = [assistantText(e), ...asked.map((b) => (/request_decision$/.test(b.name) ? `[filed a decision brief] ${JSON.stringify(b.input).slice(0, 8000)}` : `[asks with a ${b.name} widget] ${JSON.stringify(b.input).slice(0, 4000)}`))].filter(Boolean).join("\n");
-    if (a) parts.push({ uuid: e.uuid, who: "agent", text: a });
-  }
-  return parts;
-}
-
-// The whole conversation as plain text: your prompts and the agent's replies, without tool
-// output. Long sessions keep the opening (what the session is for) and the most recent part.
-const HISTORY_CHARS = 90_000;
-function conversation(entries) {
-  const parts = [];
-  for (const e of entries) {
-    const p = promptText(e);
-    if (p && !isExplainPrompt(p)) parts.push(`### Engineer\n${p}`);
-    const a = assistantText(e);
-    if (a) parts.push(`### Agent\n${a}`);
-  }
-  const text = parts.join("\n\n");
-  if (text.length <= HISTORY_CHARS) return text;
-  const head = text.slice(0, 12_000);
-  return `${head}\n\n[… ${text.length - HISTORY_CHARS} characters of the middle of the session omitted …]\n\n${text.slice(-(HISTORY_CHARS - 12_000))}`;
-}
-
-// The last `n` exchanges as plain text, for the walkthrough agent to read more context.
-export async function recentContext(sessionId, cwd, n = 6) {
-  const path = await findTranscript(sessionId, cwd);
-  if (!path) return "";
-  const { entries } = await readEntries(path);
-  const msgs = [];
-  for (const e of entries) {
-    const p = promptText(e);
-    if (p) msgs.push(`## You\n${p}`);
-    const a = assistantText(e);
-    if (a) {
-      if (msgs.length && msgs[msgs.length - 1].startsWith("## Agent")) msgs[msgs.length - 1] += `\n\n${a}`;
-      else msgs.push(`## Agent\n${a}`);
-    }
-  }
-  return msgs.slice(-n).join("\n\n");
 }
