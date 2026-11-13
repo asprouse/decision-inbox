@@ -193,7 +193,9 @@ function briefOf(d) {
 const busy = (i) => i.status === "working" && !i.backgroundWork;
 // Working on something you didn't just send (a background agent finished, it went on by itself):
 // its open decisions stay up, since nothing has answered them. What you send is queued.
-const workingWithDecisions = (i) => i.inbox === "working" && !justSent(i) && (briefOf(i.decision)?.decisions.length ?? 0) > 0;
+// A turn you started after the decisions were written is working on your answer: not this case.
+const answeredSinceBrief = (i) => Boolean(i.turnStartedAt && i.briefAt && Date.parse(i.turnStartedAt) > Date.parse(i.briefAt));
+const workingWithDecisions = (i) => i.inbox === "working" && !justSent(i) && !answeredSinceBrief(i) && (briefOf(i.decision)?.decisions.length ?? 0) > 0;
 const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i) || workingWithDecisions(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
 
 // Picks: the option chosen per decision. Notes: your own words for a decision, which are the

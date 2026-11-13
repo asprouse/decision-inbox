@@ -244,6 +244,8 @@ function toItem(s, state, now) {
     // The turn now running: your last message and when you sent it, from the transcript.
     lastPrompt: s.prompt ? s.prompt.slice(0, 2000) : null,
     turnStartedAt: s.promptAt ?? null,
+    // When the decisions shown were written: a turn you started after that is working on your answer.
+    briefAt: cached?.at ?? null,
     waitingSince: s.status === "working" && !s.yourMove ? null : s.lastAt,
     key: s.key,
     inbox,
