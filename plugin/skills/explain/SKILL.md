@@ -13,10 +13,10 @@ An explainer is one HTML page built from the explainer kit: the house look, stan
 ## Steps
 
 1. **Pick the branch.**
-   - `decision <id>` (the inbox asks with `[decision-inbox explain <id>]`): the decision inbox is asking you to explain the decision you're waiting on the user for, the question or approval in your last message. The page is that decision: what it's about, the options, and what you recommend. `<id>` goes on the page so the inbox can attach it.
+   - The inbox asks (`[decision-inbox explain <id>] … this one decision: "<title>": <question>`): explain that one decision, what it's about, the options and what you recommend. The request gives the exact `explainer new` command to start the page with (`--session` and `--ask`), so the inbox shows it under that decision.
    - Anything else: explain what the user named, or what this conversation is about.
 2. **Gather the facts** from the code, the repo and this conversation, until every claim on the page is one you can source. Numbers come with where they came from and when (`gh pr list`, a query, `git log`, 9 Nov 2026).
-3. **Start the page:** `decisions explainer new "<title>"`, adding `--decision <id>` in the decision branch. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
+3. **Start the page:** `decisions explainer new "<title>"`, with the `--session` and `--ask` the inbox's request gives, if it asked. A page you start in a herdr pane is linked to this session either way. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
 4. **Get the kit:** `decisions explainer reference` prints every component with its markup. Build the page from those components.
 5. **Write and check the page** in one command, following *Writing the page* below:
    ```sh

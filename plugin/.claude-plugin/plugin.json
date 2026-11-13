@@ -1,5 +1,5 @@
 {
   "name": "decisions",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Write visual explainers with /decisions:explain, served by the decision inbox. Sessions ask their questions as usual; the inbox reads them from the transcript."
 }
