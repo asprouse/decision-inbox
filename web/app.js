@@ -191,7 +191,10 @@ function briefOf(d) {
 // Mid-turn: what you send is queued until the turn ends. Not when only background agents run:
 // the turn has ended (herdr still says working), and the session takes a reply at once.
 const busy = (i) => i.status === "working" && !i.backgroundWork;
-const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
+// Working on something you didn't just send (a background agent finished, it went on by itself):
+// its open decisions stay up, since nothing has answered them. What you send is queued.
+const workingWithDecisions = (i) => i.inbox === "working" && !justSent(i) && (briefOf(i.decision)?.decisions.length ?? 0) > 0;
+const deciding = (i) => (isOpen(i) || isExplaining(i) || partialOpen(i) || workingWithDecisions(i)) && i.decision && !["fyi", "none"].includes(i.decision.kind);
 
 // Picks: the option chosen per decision. Notes: your own words for a decision, which are the
 // answer on their own or are added to the picked option. The reply has one line per decision.
@@ -442,7 +445,7 @@ function explainControl(i, d) {
 // The decide tab: the situation, then the decisions, then reference material.
 // Working: the session is on it (after your answer, or on its own). A spinner, a rotating word,
 // the time it's been at it, what you sent, and the way on to the next waiting session.
-const isWorking = (i) => !partialOpen(i) && ((i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i));
+const isWorking = (i) => !partialOpen(i) && !workingWithDecisions(i) && ((i.status === "working" && !i.backgroundWork && !isOpen(i) && !isExplaining(i)) || justSent(i));
 // Right after a send, until the session's last message changes (it may not show as working yet).
 const justSent = (i) => Boolean(st.sent[i.sessionId] && st.sent[i.sessionId].key === i.key && !isExplaining(i));
 const WORDS = ["thinking", "reading", "brewing", "churning", "noodling", "cooking", "herding", "untangling", "chewing on it", "tinkering", "spelunking", "pondering"];
@@ -733,6 +736,9 @@ function statusLines(i) {
   return [
     i.status === "blocked" && !i.explainPaused ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
     i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; its turn has ended, so what you send runs now") : null,
+    workingWithDecisions(i) && !partialOpen(i)
+      ? h("p", { class: "status" }, h("span", { class: "spinner" }), `the session is working${i.turnStartedAt ? ` (${elapsedText(Date.parse(i.turnStartedAt))})` : ""}; these are still open. What you send is queued until its turn ends.`)
+      : null,
     i.explainPaused && isExplaining(i)
       ? h("p", { class: "status paused" }, "! the explainer is paused on a permission prompt in the session · ", h("a", { href: "#", onclick: open }, "open in herdr"))
       : null,
