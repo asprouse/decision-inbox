@@ -26,7 +26,7 @@ const TIERS = ["must", "may", "not"];
 const DECISION = {
   title: { type: "string", description: "2-5 words naming it: 'Block-linked rows', 'MySQL CI job'." },
   question: { type: "string", description: "The choice as a plain question, under 20 words, no unexplained labels." },
-  facts: { type: "array", items: { type: "string" }, description: "0-4 facts that bear on it: a person's view in their own words, a number, a risk. Under 25 words each." },
+  facts: { type: "array", items: { type: "string" }, description: "0-3 facts that bear on the choice and aren't already in the context or an option: a person's view in their own words, a number, a risk. Under 20 words each. Usually none." },
   options: {
     type: "array",
     maxItems: 4,
@@ -34,14 +34,14 @@ const DECISION = {
       type: "object",
       properties: {
         label: { type: "string", description: "Short name of the answer, in the session's own words where it gave choices." },
-        consequence: { type: "string", description: "What happens if it's chosen, in one sentence." },
+        consequence: { type: "string", description: "What happens if it's chosen, in one short sentence (under 20 words) that doesn't restate the label." },
         reply: { type: "string", description: "What the engineer types to give this answer: short, specific, readable next to other answers." },
       },
       required: ["label", "consequence", "reply"],
     },
   },
   recommended: { type: "integer", description: "1-based index of the agent's recommended option; 0 for none." },
-  reason: { type: "string", description: "Why that option, in one sentence; empty if none." },
+  reason: { type: "string", description: "Why that option, in one short sentence that doesn't repeat the option; empty if none." },
   refs: { type: "array", items: { type: "string" }, description: "GitHub PRs and issues it acts on, as owner/repo#number with the real repo. Empty if none." },
 };
 const DECISION_KEYS = Object.keys(DECISION);
@@ -92,7 +92,7 @@ const UPDATE = {
           status: { type: "string", enum: STATUSES },
           tier: { type: "string", enum: TIERS, description: "Under the engineer's rule: must (always show), may (only if nothing bigger is waiting), not (never show)." },
           quote: { type: "string", description: "The agent's sentence that raises it, copied exactly, 5-40 words." },
-          context: { type: "string", description: "What it is and why it needs deciding, in 1-3 sentences, for someone who has never seen the session. Define every label in place." },
+          context: { type: "string", description: "What it's about, in 1-2 sentences, for someone who has never seen the session: never the options or the recommendation. Define every label in place." },
           decision: DECISION_OBJECT,
         },
         required: ["ask", "status", "tier", "quote", "context"],
@@ -122,10 +122,21 @@ const LIGHT_NOTE = "\n\nRecord each ask, its status, tier, quote and context onl
 
 const FILL = {
   type: "object",
-  properties: { decisions: { type: "array", items: { type: "object", properties: { id: { type: "string" }, ...DECISION }, required: ["id", ...DECISION_KEYS] } } },
+  properties: {
+    decisions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: { type: "string" }, context: { type: "string", description: "What the decision is about, in 1-2 sentences: background only, never the options, their trade-offs or the recommendation." }, ...DECISION },
+        required: ["id", "context", ...DECISION_KEYS],
+      },
+    },
+  },
   required: ["decisions"],
 };
-const FILL_PROMPT = `Write the decision for exactly the ask named in each <ask>, and only that one: a message often raises several asks, and the others have their own entries or are already settled. For each open ask below, from an engineer's Claude Code session, write the decision they need to answer it from an inbox without opening the session: a plain question, the options the agent gave (or the real choices, if it gave none) with what each would do and the reply that picks it, the recommended one and why, and the facts that bear on it. Use the message each ask was raised in. Restate what it depends on; define every label.`;
+const FILL_PROMPT = `Write the decision for exactly the ask named in each <ask>, and only that one: a message often raises several asks, and the others have their own entries or are already settled. For each open ask below, from an engineer's Claude Code session, write the decision they need to answer it from an inbox without opening the session: a plain question, the options the agent gave (or the real choices, if it gave none) with what each would do and the reply that picks it, the recommended one and why, and the facts that bear on it. Use the message each ask was raised in. Restate what it depends on; define every label.
+
+Each part does one job, and nothing is said twice. The context is the background only (what it's about, why it comes up), never the options or the recommendation. The options carry the trade-offs, each in one short sentence that doesn't restate its label. The facts add only what neither says, and are usually none. The reason is one short sentence. Someone should read the question and options and be able to decide.`;
 
 // A read this big is a build, not a turn's update.
 const LIGHT_FROM_CHARS = 30_000;
@@ -280,6 +291,7 @@ async function fill(list, parts, log, persist) {
     const a = byId.get(d.id);
     if (a) {
       for (const k of DECISION_KEYS) a[k] = d[k];
+      if (d.context) a.context = d.context;
       delete a.revise;
     }
   }
