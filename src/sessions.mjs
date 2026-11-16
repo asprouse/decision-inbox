@@ -130,17 +130,26 @@ function applyExtract(s, turn, r) {
   const byId = new Map(s.asks.map((a) => [a.id, a]));
   let k = s.asks.filter((a) => a.turn === turn.key).length;
   const touched = [];
-  for (const q of r.questions) {
+  // Within a turn, questions keep the order the agent asked them: where each one's quote appears in
+  // the turn's text, else its place in the reply. Set on every read, repeats included.
+  const squash = (t) => String(t ?? "").replace(/[*`_>#]/g, "").replace(/\s+/g, " ").trim();
+  const text = squash(turn.text || turn.final);
+  const placeOf = (q, i) => {
+    const quote = squash(q.quote);
+    const at = quote.length > 12 ? text.indexOf(quote.slice(0, 60)) : -1;
+    return at >= 0 ? at : text.length + i;
+  };
+  for (const [i, q] of r.questions.entries()) {
     const fields = Object.fromEntries(DECISION_FIELDS.map((f) => [f, q[f]]));
     fields.tier = ["must", "may", "not"].includes(fields.tier) ? fields.tier : "must";
     fields.options = Array.isArray(fields.options) ? fields.options.filter((o) => o?.label) : [];
     const same = q.sameAs && byId.get(String(q.sameAs));
     if (same && same.status === "open") {
-      Object.assign(same, fields, { raisedAt: n, turn: turn.key });
+      Object.assign(same, fields, { raisedAt: n, turn: turn.key, order: placeOf(q, i) });
       touched.push(same.id);
     } else {
       const id = `${turn.key.slice(0, 8)}-${++k}`;
-      s.asks.push({ id, ...fields, status: "open", raisedAt: n, turn: turn.key, order: k });
+      s.asks.push({ id, ...fields, status: "open", raisedAt: n, turn: turn.key, order: placeOf(q, i) });
       touched.push(id);
     }
   }
@@ -211,8 +220,8 @@ export function view(s, info, herdr) {
   const open = (s ? openAsks(s) : []).filter((a) => !hidden(a) && a.tier !== "not");
   const aged = open.map((a) => ({ ...a, since: prompts - a.raisedAt }));
   const recent = aged.filter((a) => a.since < EXPIRES);
-  // Newest turn first; within a turn, must before may, then in the order asked.
-  const shown = (recent.length ? recent : aged).sort((a, b) => a.since - b.since || (a.tier === "must" ? 0 : 1) - (b.tier === "must" ? 0 : 1) || (a.order ?? 0) - (b.order ?? 0));
+  // Newest turn first; within a turn, in the order the agent asked them.
+  const shown = (recent.length ? recent : aged).sort((a, b) => a.since - b.since || (a.order ?? 0) - (b.order ?? 0));
   const reading = Boolean(last?.ended && !last.explain && s?.read?.[last.key] !== last.endKey);
   // The turn running now: yours from the inbox, or one the session started (or you typed).
   const running = last && !last.ended;
