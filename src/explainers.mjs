@@ -43,6 +43,23 @@ async function exists(p) {
   }
 }
 
+// A decision page's final answer to its question, as the inbox shows it on the card:
+// <script type="application/json" id="x-answer">{ question, options: [{ label, consequence, reply }],
+// recommended (1-based, 0 for none), reason }</script>. Null if absent or malformed.
+export function answerIn(html) {
+  const m = html.match(/<script[^>]*id="x-answer"[^>]*>([\s\S]*?)<\/script>/i);
+  if (!m) return null;
+  try {
+    const a = JSON.parse(m[1]);
+    const options = (Array.isArray(a.options) ? a.options : []).filter((o) => o?.label && o?.reply).map((o) => ({ label: String(o.label), consequence: String(o.consequence ?? ""), reply: String(o.reply) }));
+    if (options.length < 2) return null;
+    const recommended = Number.isInteger(a.recommended) && a.recommended >= 0 && a.recommended <= options.length ? a.recommended : 0;
+    return { question: String(a.question ?? ""), options, recommended, reason: String(a.reason ?? "") };
+  } catch {
+    return null;
+  }
+}
+
 const meta = (html, name) => html.match(new RegExp(`<meta\\s+name="${name}"\\s+content="([^"]*)"`, "i"))?.[1] ?? "";
 
 export async function list() {
@@ -67,6 +84,7 @@ export async function list() {
         decision: meta(html, "x-decision"),
         session: meta(html, "x-session"),
         ask: meta(html, "x-ask"),
+        answer: answerIn(html),
         created: meta(html, "x-created"),
         updated: st.mtime.toISOString(),
         draft: !/<main[^>]*>[\s\S]*<section/i.test(html),
@@ -94,6 +112,8 @@ export async function check(file) {
   if (!html.includes("/kit/explainer.js")) problems.push("doesn't load /kit/explainer.js (diagrams won't render)");
   if (!/<section/i.test(html)) problems.push("no <section> yet: the page has no content");
   for (const m of html.matchAll(/<script[^>]+src="(https?:[^"]+)"/gi)) problems.push(`external script ${m[1]}: use the kit, or inline it`);
+  // A page about one of the inbox's questions carries its final answer for the card.
+  if (meta(html, "x-ask") && !answerIn(html)) problems.push('a decision page needs <script type="application/json" id="x-answer"> with question, options (at least two, each with label, consequence and reply), recommended and reason: the inbox puts these on the card');
 
   const { JSDOM } = await import("jsdom");
   const { window } = new JSDOM(html);

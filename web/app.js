@@ -341,6 +341,7 @@ function decisionBlock(i, d, n, total, pos = n) {
     { class: `dec${answered(i, n) ? " done" : ""}${current ? " current" : ""}`, id: `dec-${n}` },
     h("div", { class: "dec-top" }, total > 1 ? h("span", { class: "num" }, `${pos + 1}/${total}`) : null, d.title ? h("span", { class: "title" }, linkify(d.title, i)) : null, d.expired ? h("span", { class: "stale-tag", title: "Nothing more recent is waiting, so this older ask is shown" }, `asked ${d.expired} messages ago`) : null, d.drafting ? h("span", { class: "drafting" }, h("span", { class: "spinner" }), "writing options…") : null, explainControl(i, d), d.askId ? h("button", { class: "close-ask", type: "button", title: "Hide this until the agent brings it up again", onclick: () => hideAsk(i, d) }, "⏾ hide") : null, picks[n] !== undefined ? h("span", { class: "chosen" }, `✓ ${d.options[picks[n]].label}${notesOf(i)[n]?.trim() ? " + note" : ""}`) : notesOf(i)[n]?.trim() ? h("span", { class: "chosen" }, "✎ your answer") : null),
     h("h2", { class: "question" }, linkify(d.question, i)),
+    d.revised ? h("p", { class: "revised" }, "◆ options revised by its explainer · was: ", d.revised.options.join(" / "), d.revised.recommended ? `, recommending ${d.revised.recommended}` : "") : null,
     d.context ? h("p", { class: "dec-context" }, linkify(d.context, i)) : null,
     d.facts?.length ? h("ul", { class: "facts" }, d.facts.map((f) => h("li", {}, linkify(f, i)))) : null,
     explainerCard(i, d),

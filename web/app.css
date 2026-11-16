@@ -346,3 +346,5 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .explainer-card .x-tab { position: absolute; top: 12px; right: 14px; font-size: 12px; color: var(--mauve); text-decoration: none; }
 .explainer-card .x-tab:hover { color: var(--lavender); text-decoration: underline; }
 .explainer-head .x-toggle { margin-right: 0; }
+/* The explainer changed this decision's options or recommendation: what it replaced. */
+.revised { font-size: 11.5px; color: var(--mauve); margin-top: -4px; }

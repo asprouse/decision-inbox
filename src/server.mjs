@@ -142,9 +142,25 @@ export async function serve() {
     const xs = await explainers.list();
     // A session's explainers: the ones it wrote (x-session), or made for one of its decisions before
     // explainers recorded their session (x-decision starts with the session id's first 8 characters).
-    const mine = (i) => xs.filter((x) => (x.session ? x.session === i.sessionId : x.decision && i.sessionId && x.decision.startsWith(i.sessionId.slice(0, 8)))).map(({ slug, path, title, description, ask, updated, draft }) => ({ slug, path, title, description, ask, updated, draft }));
+    const mine = (i) => xs.filter((x) => (x.session ? x.session === i.sessionId : x.decision && i.sessionId && x.decision.startsWith(i.sessionId.slice(0, 8)))).map(({ slug, path, title, description, ask, answer, updated, draft }) => ({ slug, path, title, description, ask, answer, updated, draft }));
+    // A decision's explainer has the last word on its options: the page's answer replaces the card's,
+    // noting what it replaced when it differs.
+    const revise = (i, xsOf) => {
+      if (!i.decision?.decisions?.length) return i;
+      const decisions = i.decision.decisions.map((d) => {
+        const a = d.askId && xsOf.find((x) => x.ask === d.askId && x.answer)?.answer;
+        if (!a) return d;
+        const was = { options: d.options.map((o) => o.label), recommended: d.recommended ? d.options[d.recommended - 1]?.label : null };
+        const same = was.options.join("|") === a.options.map((o) => o.label).join("|") && d.recommended === a.recommended;
+        return { ...d, question: a.question || d.question, options: a.options, recommended: a.recommended, reason: a.reason || d.reason, ...(same ? {} : { revised: was }) };
+      });
+      return { ...i, decision: { ...i.decision, decisions } };
+    };
     return {
-      items: live.items.map((i) => ({ ...i, explainers: mine(i) })),
+      items: live.items.map((i) => {
+        const xsOf = mine(i);
+        return revise({ ...i, explainers: xsOf }, xsOf);
+      }),
       explainers: xs,
       scannedAt: live.scannedAt,
       scanning: live.scanning,

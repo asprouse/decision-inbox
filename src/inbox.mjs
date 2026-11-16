@@ -130,14 +130,19 @@ export async function answer(item, { text, askIds = [] }) {
 }
 
 // Ask the session for an explainer of one question; it's shown under that question once written.
+// The request carries the question as the card shows it; the session starts from those options,
+// changes them if it finds better, and records its final version in the page (x-answer), which
+// then replaces the card's.
 export async function requestExplain(item, { askId, title, question }) {
   if (item.status === "blocked") throw new Error(`${item.title} is waiting on a permission prompt; answer it first`);
   if (!askId) throw new Error("which decision?");
   if (item.explainRequests?.[askId]) return;
   const cli = join(ROOT, "bin", "decisions.mjs");
+  const d = item.decision?.decisions?.find((x) => x.askId === askId);
+  const card = d?.options?.length ? ` The inbox shows it with these options: ${d.options.map((o, k) => `${k + 1}. ${o.label}${o.consequence ? ` (${o.consequence})` : ""}`).join("; ")}${d.recommended ? `, recommending ${d.recommended}` : ""}. Start from them, and change them or the recommendation if you find better.` : "";
   await herdr.prompt(
     item.pane,
-    `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision.`,
+    `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question}${card} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision, and put your final question and options in the page's x-answer block: the inbox puts them on the card.`,
   );
   await sessions.requestExplain(item.sessionId, askId);
 }
