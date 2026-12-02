@@ -126,5 +126,33 @@ window.addEventListener("message", (e) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
 
+// Deciding on the page: each option of a decision tied to one of the inbox's questions (data-ask) can
+// be chosen. Inside the inbox, the choice is picked on its card (ready to send); in a tab of its own,
+// it opens the inbox on that session with the choice picked. The answer is sent from the inbox.
+function decide() {
+  const session = document.querySelector('meta[name="x-session"]')?.content;
+  const slug = location.pathname.split("/").filter(Boolean).pop();
+  let fresh = 0;
+  for (const block of document.querySelectorAll(".x-decision[data-ask]")) {
+    const ask = block.dataset.ask;
+    const nth = ask === "new" ? ++fresh : 0;
+    const opts = [...block.querySelectorAll(".x-option")];
+    opts.forEach((li, k) => {
+      li.classList.add("x-choosable");
+      li.tabIndex = 0;
+      li.title = "Choose this (you send it from the inbox)";
+      const choose = () => {
+        opts.forEach((o) => o.classList.toggle("is-chosen", o === li));
+        const pick = { ask, nth, option: k + 1, slug };
+        if (window.parent !== window) window.parent.postMessage({ decide: pick }, "*");
+        else if (session) window.open(`/#s=${session}&pick=${encodeURIComponent(ask)}:${k + 1}${nth ? `:${nth}` : ""}&page=${encodeURIComponent(slug)}`, "decision-inbox");
+      };
+      li.addEventListener("click", (e) => !e.target.closest("a") && choose());
+      li.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), choose()));
+    });
+  }
+}
+
 themeToggle();
 renderAll();
+decide();

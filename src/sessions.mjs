@@ -290,6 +290,27 @@ function blockedOn({ tool, input }) {
   return [{ ...base, title: "Permission prompt", question: `Let the session run ${tool}?`, context: `It's stopped on a permission prompt in the terminal; answer it there. It wants to run ${tool} with: ${text.slice(0, 1500)}`, options: [] }];
 }
 
+// The session's open questions with their ids, for a session writing an explainer: each decision on
+// its page is one of these.
+export async function openQuestions(id) {
+  const s = await load(id);
+  return s ? openAsks(s).map((a) => ({ id: a.id, title: a.title, question: a.question, hidden: hidden(a) })) : [];
+}
+
+// Questions an explainer asks that the inbox didn't have (marked "new" on the page): added as open
+// questions, once per page and position.
+export const adopt = (id, source, items) =>
+  update(id, (s) => {
+    let added = 0;
+    for (const [n, x] of items.entries()) {
+      const askId = `x${source.slice(-6).replace(/[^\w]/g, "")}-${n + 1}`;
+      if (s.asks.some((a) => a.id === askId)) continue;
+      s.asks.push({ id: askId, title: x.title || x.question, question: x.question, context: x.context ?? "", facts: [], options: x.options, recommended: x.recommended, reason: x.reason, quote: "", refs: [], tier: "must", status: "open", raisedAt: s.prompts, turn: `explainer:${source}`, order: n, from: source });
+      added++;
+    }
+    if (added) note(s, "adopted", { source, added });
+  });
+
 export async function get(id) {
   return load(id);
 }

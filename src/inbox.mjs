@@ -9,6 +9,7 @@ import { gitInfo } from "./git.mjs";
 import * as github from "./github.mjs";
 import * as sessions from "./sessions.mjs";
 import { sessionTurns } from "./transcript.mjs";
+import * as explainers from "./explainers.mjs";
 
 export { ROOT };
 const CONCURRENCY = 4;
@@ -68,6 +69,11 @@ export async function scan({ advance = true, onProgress } = {}) {
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    // Questions an explainer asks that the inbox didn't have become open questions.
+    for (const x of await explainers.list().catch(() => [])) {
+      const fresh = x.answers.filter((a) => a.ask === "new");
+      if (x.session && fresh.length && live.some((l) => l.id === x.session)) await sessions.adopt(x.session, x.slug, fresh).catch(() => {});
+    }
   }
   const items = await Promise.all(
     all.map(async (x) => {
@@ -142,7 +148,7 @@ export async function requestExplain(item, { askId, title, question }) {
   const card = d?.options?.length ? ` The inbox shows it with these options: ${d.options.map((o, k) => `${k + 1}. ${o.label}${o.consequence ? ` (${o.consequence})` : ""}`).join("; ")}${d.recommended ? `, recommending ${d.recommended}` : ""}. Start from them, and change them or the recommendation if you find better.` : "";
   await herdr.prompt(
     item.pane,
-    `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question}${card} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision, and put your final question and options in the page's x-answer block: the inbox puts them on the card.`,
+    `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question}${card} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision. Its decision uses ask ${askId} (\`${cli} asks\` lists the session's questions), and your final question and options go in the page's x-answer block: the inbox puts them on the card.`,
   );
   await sessions.requestExplain(item.sessionId, askId);
 }

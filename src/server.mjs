@@ -138,21 +138,36 @@ export async function serve() {
     .then((agents) => (live.focusedPane = agents.find((a) => a.focused)?.pane_id ?? null))
     .catch(() => {});
 
+  // The question ids a page's decisions are tied to, with a "new" one as the id it was adopted as.
+  const resolvedAsks = (slug, answers = []) => {
+    let k = 0;
+    return answers.map((a) => (a.ask === "new" ? `x${slug.slice(-6).replace(/[^\w]/g, "")}-${++k}` : a.ask));
+  };
+
   async function snapshot() {
     const xs = await explainers.list();
     // A session's explainers: the ones it wrote (x-session), or made for one of its decisions before
     // explainers recorded their session (x-decision starts with the session id's first 8 characters).
-    const mine = (i) => xs.filter((x) => (x.session ? x.session === i.sessionId : x.decision && i.sessionId && x.decision.startsWith(i.sessionId.slice(0, 8)))).map(({ slug, path, title, description, ask, answer, updated, draft }) => ({ slug, path, title, description, ask, answer, updated, draft }));
+    const mine = (i) => xs.filter((x) => (x.session ? x.session === i.sessionId : x.decision && i.sessionId && x.decision.startsWith(i.sessionId.slice(0, 8)))).map(({ slug, path, title, description, ask, answers, updated, draft }) => ({ slug, path, title, description, ask: ask || answers?.[0]?.ask || "", asks: resolvedAsks(slug, answers), answers, updated, draft }));
     // A decision's explainer has the last word on its options: the page's answer replaces the card's,
     // noting what it replaced when it differs.
     const revise = (i, xsOf) => {
       if (!i.decision?.decisions?.length) return i;
+      // Each page answer by question id (newest page first); a "new" one by the id it was adopted as.
+      const byAsk = new Map();
+      for (const x of xsOf) {
+        let k = 0;
+        for (const a of x.answers ?? []) {
+          const id = a.ask === "new" ? `x${x.slug.slice(-6).replace(/[^\w]/g, "")}-${++k}` : a.ask;
+          if (!byAsk.has(id)) byAsk.set(id, { ...a, page: x.path });
+        }
+      }
       const decisions = i.decision.decisions.map((d) => {
-        const a = d.askId && xsOf.find((x) => x.ask === d.askId && x.answer)?.answer;
+        const a = d.askId && byAsk.get(d.askId);
         if (!a) return d;
         const was = { options: d.options.map((o) => o.label), recommended: d.recommended ? d.options[d.recommended - 1]?.label : null };
         const same = was.options.join("|") === a.options.map((o) => o.label).join("|") && d.recommended === a.recommended;
-        return { ...d, question: a.question || d.question, options: a.options, recommended: a.recommended, reason: a.reason || d.reason, ...(same ? {} : { revised: was }) };
+        return { ...d, question: a.question || d.question, options: a.options, recommended: a.recommended, reason: a.reason || d.reason, page: a.page, ...(same ? {} : { revised: was }) };
       });
       return { ...i, decision: { ...i.decision, decisions } };
     };

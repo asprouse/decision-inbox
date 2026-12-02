@@ -26,6 +26,8 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
   decisions dismiss <id>        hide until the session finishes another turn
   decisions snooze <id> [min]   hide for a while (default 60 minutes)
   decisions focus <id>          switch herdr to that session
+  decisions asks [--session <id>] [--json]
+                                this session's open questions and their ids, for an explainer's decisions
 
   decisions explainer new "<title>" [--decision <id>] [--session <id>] [--ask <id>] [--eyebrow <text>]
                                 start an explainer page; prints its file and URL
@@ -221,6 +223,21 @@ const commands = {
     const i = await item(pos[0]);
     await inbox.snooze(i, Number(pos[1] || 60));
     console.log(`snoozed ${i.id} for ${pos[1] || 60}m`);
+  },
+
+  // The session's open questions and their ids, for an explainer's decisions to use. The session is
+  // the one running in this herdr pane, unless --session names it.
+  async asks() {
+    let id = flags.get("--session");
+    if (!id && process.env.HERDR_PANE_ID) id = (await herdr.listAgents().catch(() => [])).find((a) => a.pane_id === process.env.HERDR_PANE_ID)?.agent_session?.value;
+    if (!id) die("no session: run it in the session's herdr pane, or give --session <id>");
+    const { openQuestions } = await import("../src/sessions.mjs");
+    const qs = await openQuestions(id);
+    if (flags.has("--json")) return console.log(JSON.stringify(qs, null, 2));
+    console.log(`session ${id}`);
+    if (!qs.length) return console.log('no open questions in the inbox: give each decision on the page ask "new"');
+    for (const q of qs) console.log(`  ${q.id}  ${q.title ? `[${q.title}] ` : ""}${q.question}${q.hidden ? "  (hidden)" : ""}`);
+    console.log('\nEach decision on the page is one of these (its id as "ask"), or "new" for one the inbox doesn\'t have.');
   },
 
   async focus() {

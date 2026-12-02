@@ -55,7 +55,7 @@ function ago(iso) {
 const isOpen = (i) => i.inbox === "open" || i.inbox === "error" || i.inbox === "next";
 // Being explained: the session is working on your request, and the decision is still waiting on you.
 // Explainers: per decision (an ask), shown inline under it, and all of a session's in a list.
-const explainerFor = (i, askId) => (i.explainers ?? []).find((x) => askId && x.ask === askId);
+const explainerFor = (i, askId) => (i.explainers ?? []).find((x) => askId && (x.ask === askId || x.asks?.includes(askId)));
 // Asked for and not written yet (given up on after half an hour).
 const pendingExplain = (i, askId) => {
   const at = i.explainRequests?.[askId];
@@ -911,6 +911,7 @@ async function refresh() {
       st.sel = pick?.sessionId ?? null;
     }
     // Re-render the main pane only when something changed, so typing and iframes aren't reset.
+    if (location.hash.includes("pick=")) setTimeout(pickFromHash, 0);
     // While you type, only the list redraws; the change is drawn on the first refresh after you stop.
     if (j !== lastJson) {
       const typing = document.activeElement?.tagName === "TEXTAREA" && document.activeElement.value.trim();
@@ -984,6 +985,36 @@ refresh().then(() => {
 });
 listen();
 setInterval(refresh, POLL_MS);
+// A choice made on an explainer: picked on its question's card, ready to send. From a frame in this
+// page it comes as a message; from an explainer in its own tab, as #s=<session>&pick=<ask>:<n>[:<nth>]&page=<slug>.
+// A decision the page marked "new" is the question the inbox adopted from it (x<slug tail>-<nth>).
+const askOf = (ask, nth, slug) => (ask === "new" && slug ? `x${slug.slice(-6).replace(/[^\w]/g, "")}-${nth}` : ask);
+function pickFromExplainer(askId, option, sessionId) {
+  const i = st.data?.items.find((x) => (!sessionId || x.sessionId === sessionId) && x.decision?.decisions?.some((d) => d.askId === askId));
+  const d = i?.decision.decisions.find((x) => x.askId === askId);
+  if (!d) return toast(`that question isn't open in the inbox${sessionId ? "" : " any more"}`, true);
+  if (!d.options[option - 1]) return toast("that option isn't on its card", true);
+  (st.picks[i.sessionId] ??= {})[askId] = option - 1;
+  st.drafts[i.sessionId] = compose(i);
+  if (st.sel !== i.sessionId) select(i.sessionId);
+  else render();
+  toast(`picked "${d.options[option - 1].label}" for ${d.title}; send when you're ready`);
+}
+window.addEventListener("message", (e) => {
+  const p = e.data?.decide;
+  if (!p || ![...frames.values()].some((f) => f.contentWindow === e.source)) return;
+  pickFromExplainer(askOf(p.ask, p.nth, p.slug), Number(p.option));
+});
+function pickFromHash() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const pick = q.get("pick");
+  if (!pick || !st.data) return;
+  const [ask, option, nth] = pick.split(":");
+  history.replaceState(null, "", q.get("s") ? `#s=${q.get("s")}` : "#");
+  pickFromExplainer(askOf(ask, Number(nth), q.get("page")), Number(option), q.get("s"));
+}
+window.addEventListener("hashchange", pickFromHash);
+
 // An update held back while you typed is drawn when you leave the box.
 document.addEventListener("focusout", (e) => {
   if (e.target.tagName === "TEXTAREA" && st.data && JSON.stringify(st.data.items) !== lastJson) setTimeout(refresh, 0);

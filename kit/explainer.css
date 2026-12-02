@@ -210,3 +210,8 @@ ul, ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 @media print { .x-theme-toggle { display: none; } body { background: #fff; } }
 /* Flat diagrams: no drop shadows. */
 pre.mermaid svg * { filter: none !important; }
+/* Deciding on the page: an option of a decision tied to the inbox can be chosen. */
+.x-option.x-choosable { cursor: pointer; transition: border-color 120ms; }
+.x-option.x-choosable:hover, .x-option.x-choosable:focus-visible { border-color: var(--accent); outline: none; }
+.x-option.is-chosen { border-color: var(--good, var(--accent)); box-shadow: inset 3px 0 0 var(--good, var(--accent)); }
+.x-option.is-chosen .x-option-title::after { content: "✓ chosen"; font: 500 10.5px var(--mono); color: var(--good, var(--accent)); }

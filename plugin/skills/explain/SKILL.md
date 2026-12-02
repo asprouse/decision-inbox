@@ -15,17 +15,18 @@ An explainer is one HTML page built from the explainer kit: the house look, stan
 1. **Pick the branch.**
    - The inbox asks (`[decision-inbox explain <id>] … this one decision: "<title>": <question>`): explain that one decision, what it's about, the options and what you recommend. The request says which options the inbox shows: start from those, and change them or the recommendation if gathering the facts shows a better set (a middle option, one that doesn't hold up). The request gives the exact `explainer new` command to start the page with (`--session` and `--ask`), so the inbox shows it under that decision.
    - Anything else: explain what the user named, or what this conversation is about.
-2. **Gather the facts** from the code, the repo and this conversation, until every claim on the page is one you can source. Numbers come with where they came from and when (`gh pr list`, a query, `git log`, 9 Nov 2026).
-3. **Start the page:** `decisions explainer new "<title>"`, with the `--session` and `--ask` the inbox's request gives, if it asked. A page you start in a herdr pane is linked to this session either way. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
-4. **Get the kit:** `decisions explainer reference` prints every component with its markup. Build the page from those components.
-5. **Write and check the page** in one command, following *Writing the page* below:
+2. **If the page has decisions, get the inbox's questions:** `decisions asks` lists this session's open questions and their ids. Every decision on the page is exactly one of them: the same question, one per decision, never two bundled into one. A question the page needs that the inbox doesn't have is `"new"`, and the inbox adds it. Leave out decisions that aren't the user's to make.
+3. **Gather the facts** from the code, the repo and this conversation, until every claim on the page is one you can source. Numbers come with where they came from and when (`gh pr list`, a query, `git log`, 9 Nov 2026).
+4. **Start the page:** `decisions explainer new "<title>"`, with the `--session` and `--ask` the inbox's request gives, if it asked. A page you start in a herdr pane is linked to this session either way. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
+5. **Get the kit:** `decisions explainer reference` prints every component with its markup. Build the page from those components.
+6. **Write and check the page** in one command, following *Writing the page* below:
    ```sh
    ~/code/decision-inbox/bin/decisions.mjs explainer write <slug> <<'PAGE'
    <!doctype html>…the whole page…
    PAGE
    ```
-   It saves the page and checks it: the kit is linked, the page has content, and every diagram parses. Fix every ✗ and write the whole page again until it prints `ok`.
-6. **Report** the `url` in one line.
+   It saves the page and checks it: the kit is linked, the page has content, every diagram parses, and every decision is one of the inbox's questions. Fix every ✗ and write the whole page again until it prints `ok`.
+7. **Report** the `url` in one line.
    - In the decision branch, say in one more line if your options or recommendation differ from the ones the inbox sent, and end your turn there. The user answers the decision in the inbox, from the options on your page.
 
 ## Writing the page
@@ -37,19 +38,20 @@ The reader is someone smart who wasn't in this session, deciding or understandin
 **A decision page** follows that shape:
 - The `h1` is the decision as a short question; the lede says why it's needed now and who's waiting.
 - A section on the situation, with the diagram that makes the choice obvious: what exists today, and where each option changes it.
-- An `.x-decision` with every option as an `.x-option`: what it does, one `.x-proscons` (a `.pro` list and a `.con` list), and `.is-pick` plus `<span class="x-rec">Recommended</span>` on yours. The `.x-dnote` says why you recommend it, in one or two sentences.
+- An `.x-decision` per question, with `data-ask="<its id from decisions asks, or new>"`, and every option as an `.x-option`: what it does, one `.x-proscons` (a `.pro` list and a `.con` list), and `.is-pick` plus `<span class="x-rec">Recommended</span>` on yours. The `.x-dnote` says why you recommend it, in one or two sentences.
 - What happens next under each option, when that differs in a way that matters: a `.x-steps` list or a sequence diagram.
-- When the inbox asked for it, the page's final answer as data, which the inbox puts on the decision's card in place of its own options. The labels match your `.x-option`s, and `reply` is the short text the user's answer sends to this session:
+- The page's decisions as data, one entry per `.x-decision` with the same `ask`, the same options in the same order, and `reply` the short text the user's answer sends to this session. The inbox puts these on the questions' cards in place of its own, and the user can choose an option right on the page:
   ```html
   <script type="application/json" id="x-answer">
-  {"question": "Does a Qore-quoted message count as approval?",
-   "options": [{"label": "Session level only", "consequence": "A quote approves that session's ordinary changes; destructive ones still need a card.", "reply": "Count Qore quotes as session-level approval only"},
-               {"label": "Never", "consequence": "Every delegated write gets a card.", "reply": "Quotes never count as approval"}],
-   "recommended": 1,
-   "reason": "Delegation asks as often as doing it directly, and cards stay for what can't be undone."}
+  {"decisions": [
+    {"ask": "e08baf69-1", "title": "Unit of undo", "question": "What is the unit of undo for course changes?",
+     "options": [{"label": "The hand-off", "consequence": "Undo restores everything one hand-off to course-builder changed.", "reply": "Make the hand-off the unit of undo"},
+                 {"label": "Each course-builder turn", "consequence": "Finer, but a person can't tell which turn did what.", "reply": "Make each course-builder turn the unit"}],
+     "recommended": 1, "reason": "It's the step a person asked for, so it's the step they'd undo."}
+  ]}
   </script>
   ```
-  `explainer check` fails a decision page without it.
+  `explainer check` fails a page whose decisions don't match the inbox's questions.
 
 **Diagrams.** Each diagram shows one idea, and its `figcaption` says what to notice. Reach for the type that matches the idea: `flowchart` for how things connect or flow, `sequenceDiagram` for who calls whom in order, `stateDiagram-v2` for lifecycles, `quadrantChart` for options on two axes, `timeline` or `.x-timeline` for history. Mark meaning with the kit's classes (`A:::accent`, `:::good`, `:::bad`, `:::warn`, `:::info`, `:::muted`, `:::solid`), never with colors of your own. Mermaid labels:
 - Quote a label that has punctuation: `a["plan job (reads the PR)"]`.
