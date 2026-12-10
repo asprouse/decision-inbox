@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "decisions",
-      "description": "Send the decisions a session needs from you to the decision inbox as self-contained briefs, and write visual explainers.",
+      "description": "Write visual explainers with /decisions:explain, and tell the decision inbox when a turn starts or ends.",
       "source": "./plugin"
     }
   ]

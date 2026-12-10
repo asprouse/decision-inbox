@@ -8,6 +8,42 @@ A web inbox of the decisions your Claude Code sessions in herdr are waiting on, 
 - **herdr sidebar**: each Claude session's open decision appears under it, across all workspaces.
 - **The `decisions` plugin** (`plugin/`, installed for every session): `/decisions:explain` for explainers, and hooks that tell the inbox when a turn starts or ends. Sessions ask their questions as usual.
 
+## Install
+
+You need macOS or Linux with:
+
+- [herdr](https://herdr.dev) running your Claude Code sessions.
+- [Claude Code](https://claude.com/product/claude-code), logged in. The inbox's small model calls run on your login (`claude -p`), never an API key.
+- Node.js 20 or newer.
+- Optional: the [GitHub CLI](https://cli.github.com), logged in, so questions about merged or closed PRs fold away; Google Chrome, for the inbox's own app window.
+
+1. **Get the code.** The plugin's explain skill expects it at `~/code/decision-inbox`.
+   ```sh
+   git clone https://github.com/asprouse/decision-inbox ~/code/decision-inbox
+   cd ~/code/decision-inbox && npm install
+   ```
+2. **Install the plugin** for every Claude Code session. It adds `/decisions:explain` and the hooks that tell the inbox when a turn starts or ends.
+   ```sh
+   claude plugin marketplace add ~/code/decision-inbox
+   claude plugin install decisions@decision-inbox
+   ```
+   Sessions pick it up when they start or resume.
+3. **Add a herdr key** to open the inbox on the session you're in. In `~/.config/herdr/config.toml` (use the full path to `node` if herdr's shell doesn't have it on its `PATH`), then run `herdr server reload-config`:
+   ```toml
+   [[keys.command]]
+   key = "prefix+d"
+   type = "shell"
+   command = "node ~/code/decision-inbox/bin/decisions.mjs open --focused"
+
+   # Under each Claude session in the sidebar: its open question, or its title.
+   [ui.sidebar.agents.rows_by_agent]
+   claude = [["state_icon", "workspace", "tab"], ["$line"]]
+   ```
+4. **Open it:** `prefix+d` in herdr, or `node ~/code/decision-inbox/bin/decisions.mjs open`. That starts the server in the background if it isn't running; its log is `~/.decision-inbox/server.log`.
+5. **Optional settings** are in `~/.decision-inbox/config.json` (see [Settings](#settings)), such as your Linear workspace for ticket links.
+
+To update: `git pull && npm install`, then `claude plugin marketplace update decision-inbox && claude plugin update decisions@decision-inbox`. The page reloads by itself when the server restarts.
+
 ## Use
 
 | To | Do |
