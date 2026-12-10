@@ -1,19 +1,18 @@
 # decision-inbox
 
-A web inbox of the decisions your Claude Code sessions in herdr are waiting on, and a standard way for any session to write a visual explainer.
+A web inbox of the decisions your Claude Code sessions in [Rex](https://rex.superlogical.com) are waiting on, and a standard way for any session to write a visual explainer.
 
 - **Inbox** at `http://127.0.0.1:7788/`: every session, with what it's waiting on you to decide. Each session's page leads with its decisions, each answerable on its own; the session's message as written is on the message tab. The reply is typed into the session after you confirm.
 - **Explainers** at `/x/`: HTML pages built from the explainer kit, written by sessions with `/explain`. A decision's explainer opens next to it in the inbox.
 - **Kit** at `/kit/`: every component with its markup, in light and dark.
-- **herdr sidebar**: each Claude session's open decision appears under it, across all workspaces.
 - **The `decisions` plugin** (`plugin/`, installed for every session): `/decisions:explain` for explainers, and hooks that tell the inbox when a turn starts or ends. Sessions ask their questions as usual.
 
 ## Install
 
 You need macOS or Linux with:
 
-- [herdr](https://herdr.dev) running your Claude Code sessions.
-- [Claude Code](https://claude.com/product/claude-code), logged in. The inbox's small model calls run on your login (`claude -p`), never an API key.
+- [Rex](https://rex.superlogical.com) running your Claude Code sessions.
+- [Claude Code](https://claude.com/product/claude-code) 2.1.295 or newer (it reports its status to Rex), logged in. The inbox's small model calls run on your login (`claude -p`), never an API key.
 - Node.js 20 or newer.
 - Optional: the [GitHub CLI](https://cli.github.com), logged in, so questions about merged or closed PRs fold away; Google Chrome, for the inbox's own app window.
 
@@ -28,18 +27,18 @@ You need macOS or Linux with:
    claude plugin install decisions@decision-inbox
    ```
    Sessions pick it up when they start or resume.
-3. **Add a herdr key** to open the inbox on the session you're in. In `~/.config/herdr/config.toml` (use the full path to `node` if herdr's shell doesn't have it on its `PATH`), then run `herdr server reload-config`:
-   ```toml
-   [[keys.command]]
-   key = "prefix+d"
-   type = "shell"
-   command = "node ~/code/decision-inbox/bin/decisions.mjs open --focused"
-
-   # Under each Claude session in the sidebar: its open question, or its title.
-   [ui.sidebar.agents.rows_by_agent]
-   claude = [["state_icon", "workspace", "tab"], ["$line"]]
+3. **Add a Rex key** to open the inbox on the session in the focused pane. In `~/.config/rex/init.lua` (use the full path to `node`), then `rex config reload`:
+   ```lua
+   rex.action{
+     name = "decisions_open",
+     title = "Open the decision inbox",
+     run = function(ctx)
+       rex.exec{ "/path/to/node", os.getenv("HOME") .. "/code/decision-inbox/bin/decisions.mjs", "open", "--block", ctx.block_id or "" }
+     end,
+   }
+   rex.bind("cmd+shift+i", "decisions_open")
    ```
-4. **Open it:** `prefix+d` in herdr, or `node ~/code/decision-inbox/bin/decisions.mjs open`. That starts the server in the background if it isn't running; its log is `~/.decision-inbox/server.log`.
+4. **Open it:** `cmd+shift+i` in Rex, or `node ~/code/decision-inbox/bin/decisions.mjs open`. That starts the server in the background if it isn't running; its log is `~/.decision-inbox/server.log`.
 5. **Optional settings** are in `~/.decision-inbox/config.json` (see [Settings](#settings)), such as your Linear workspace for ticket links.
 
 To update: `git pull && npm install`, then `claude plugin marketplace update decision-inbox && claude plugin update decisions@decision-inbox`. The page reloads by itself when the server restarts.
@@ -48,7 +47,7 @@ To update: `git pull && npm install`, then `claude plugin marketplace update dec
 
 | To | Do |
 | --- | --- |
-| Open the inbox | `ctrl+b d` in herdr (opens on the focused session), or `bin/decisions.mjs open` |
+| Open the inbox | `cmd+shift+i` in Rex (opens on the focused session), or `bin/decisions.mjs open` |
 | Get the full picture on a decision | **Explain this** in the inbox: the session writes the explainer |
 | Ask any session for an explainer | `/decisions:explain <what>`, or just ask for a visual explanation |
 | Answer | Each decision is its own block: pick an option for each (`1`–`9` answers the next unanswered one, `a` takes every recommendation), check the reply the answer bar builds, then send. Keys: `j`/`k` move between sessions, `e` explain, `g` rescan |
@@ -59,18 +58,19 @@ To update: `git pull && npm install`, then `claude plugin marketplace update dec
 
 Each session's questions for you are records with stable ids and an explicit lifecycle (`src/sessions.mjs`, stored in `~/.decision-inbox/sessions/<id>.json`). Facts come from the transcript and from what you do in the inbox; a model is asked two narrow things only.
 
-1. **Turns, from the transcript** (`src/transcript.mjs`): each prompt you typed (or the inbox sent), what the agent wrote back, and whether the turn has ended. Read incrementally; nothing reads herdr's screen.
+1. **Turns, from the transcript** (`src/transcript.mjs`): each prompt you typed (or the inbox sent), what the agent wrote back, and whether the turn has ended. Read incrementally; nothing reads the terminal's screen.
 2. **When a turn ends, one small call** (`src/extract.mjs`, Sonnet): your prompt, the agent's text for that turn, and the questions already open. It returns the turn's questions (each with options, the reply that picks it, a recommendation, a tier under your rule in `eval/rule.md`) and which open question each repeats, plus any it shows are done. A cent or two, a few seconds. Only the latest turn is read, so a session seen for the first time starts there.
 3. **Settling is recorded, not inferred.** What you send from the inbox closes exactly the questions you answered. A reply typed in the terminal goes to a smaller call (Haiku): which open questions does it settle? Hiding keeps a question open but out of sight until a later turn asks it again; ⟲ what's next? hides them all and asks the session. One unanswered for 15 of your prompts drops below the rest.
 4. **One view** (`sessions.view`): the session's state (blocked, working, reading, waiting, idle) and the questions to show, newest turn first. The page draws that; a session stopped on a question widget or a permission prompt shows it, answered in the session.
-5. **The plugin's hooks** (`plugin/hooks/spool.mjs`) append a line to `~/.decision-inbox/events/` when a turn starts or ends or the session needs you, so the inbox reacts at once. They do no other work. Sessions without them are picked up by herdr's status changes and the 15-second scan.
+5. **The plugin's hooks** (`plugin/hooks/spool.mjs`) append a line to `~/.decision-inbox/events/` when a turn starts or ends or the session needs you, so the inbox reacts at once. They do no other work. Without them, Rex's events (Claude Code's own status reports) and the 15-second scan pick turns up.
 6. **Explain** on a question asks the session for a page about it, started with `decisions explainer new --session <id> --ask <ask id>`. It shows as a card under the question, and every explainer a session wrote is listed at the bottom.
 7. **Stale questions.** On each scan the inbox looks up the PRs and issues each question acts on through `gh` (batched, cached); one acting on something merged or closed in the last 30 days is folded, with **N/A** to tell the session.
-8. Answers go back with `herdr agent prompt`; one sent mid-turn is queued by Claude Code until the turn ends.
+8. **Sessions, from Rex** (`src/rex.mjs`): a Claude session is a Rex terminal whose foreground program is `claude`. Rex gives its process ID, and Claude Code's `~/.claude/sessions/<pid>.json` gives the session's ID; its status (working, blocked, done) is what Claude Code reports to Rex itself (OSC 7501), and `rex events` wakes the inbox when it changes.
+9. Answers go back as a paste and Enter in the session's Rex pane; one sent mid-turn is queued by Claude Code until the turn ends.
 
-**Following herdr.** The inbox shows the session you focus in herdr. If you're mid-answer on another session (typing, or picks, notes or a draft you haven't sent), it stays put and shows "herdr is on … · go there" instead; once you send, it goes there. Selecting a session in the inbox doesn't move herdr; use "open in herdr" for that.
+**Open in Rex** on a session shows its pane in the Rex app. The inbox doesn't follow which pane you focus in Rex yet; `cmd+shift+i` shows the focused pane's session.
 
-**Side by side.** `decisions open` (and `ctrl+b d` in herdr) opens the inbox as a Chrome app window: no tabs or URL bar, its own Dock and ⌘-Tab entry, and a dark title bar. If an inbox window is already open, it shows the session there and brings it to the front instead (through Chrome's scripting; macOS asks once to allow it). `--tab` opens a normal browser tab. Below about 1,080px wide the top bar goes compact (icons for the actions, a shorter path with the rest in its tooltip), and `«` in the session list, or `\`, hides the list; `»` brings it back. The choice is remembered. The colors are Ghostty's default dark background and greys with herdr's Catppuccin accents, in the explainers too. `decisions open` starts it in the background if it isn't running; its log is `~/.decision-inbox/server.log`.
+**Side by side.** `decisions open` (and `cmd+shift+i` in Rex) opens the inbox as a Chrome app window: no tabs or URL bar, its own Dock and ⌘-Tab entry, and a dark title bar. If an inbox window is already open, it shows the session there and brings it to the front instead (through Chrome's scripting; macOS asks once to allow it). `--tab` opens a normal browser tab. Below about 1,080px wide the top bar goes compact (icons for the actions, a shorter path with the rest in its tooltip), and `«` in the session list, or `\`, hides the list; `»` brings it back. The choice is remembered. The colors are Ghostty's default dark background and greys with Catppuccin accents, in the explainers too. `decisions open` starts it in the background if it isn't running; its log is `~/.decision-inbox/server.log`.
 
 ## The plugin
 
@@ -106,7 +106,7 @@ The server can type into your Claude sessions, so:
 
 ## Running it on a dev box later
 
-Everything location-specific is an environment variable (`src/config.mjs`), so the same code runs next to a headless herdr server on an AWS box:
+Everything location-specific is an environment variable (`src/config.mjs`), so the same code runs next to a Rex server on an AWS box:
 
 | Variable | Default | On a dev box |
 | --- | --- | --- |
@@ -116,9 +116,9 @@ Everything location-specific is an environment variable (`src/config.mjs`), so t
 | `DECISIONS_ALLOWED_HOSTS` | | extra `Host` values to accept, comma-separated |
 | `DECISIONS_HOME` | `~/.decision-inbox` | state, token, log |
 | `DECISIONS_EXPLAINERS` | `$DECISIONS_HOME/explainers` | point at a synced or shared folder to publish |
-| `DECISIONS_MODEL` | `sonnet` | model for summarizing sessions that didn't file a brief. Summaries always run on the Claude Code login: `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from their environment |
+| `DECISIONS_MODEL` | `sonnet` | model for reading a finished turn. Model calls always run on the Claude Code login: `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from their environment |
 
-The server calls the `herdr` on its own machine, so it runs on the box with herdr, and your local herdr attaches there as usual. Before exposing it beyond a tunnel, put sign-in in front of it: the token alone guards the API, not the pages.
+The server calls the `rex` on its own machine, so it runs on the box with the Rex server, and your Rex app connects there as usual. Before exposing it beyond a tunnel, put sign-in in front of it: the token alone guards the API, not the pages.
 
 ## License
 

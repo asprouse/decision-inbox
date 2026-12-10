@@ -3,7 +3,6 @@
 //   /x/          explainers, each at /x/<slug>/
 //   /kit/        the explainer kit and its reference page
 //   /api/...     inbox actions (needs the token the inbox page carries)
-// The server also keeps herdr's sidebar current with each session's open decision.
 import { randomBytes } from "node:crypto";
 import { createReadStream, watch } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -11,8 +10,8 @@ import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { HOME, HOST, LINEAR_WORKSPACE, PORT, PUBLIC_URL, ROOT, TICKET_PATTERN } from "./config.mjs";
 import * as explainers from "./explainers.mjs";
-import * as herdr from "./herdr.mjs";
-import { herdrEvents } from "./herdr-events.mjs";
+import * as rex from "./rex.mjs";
+import { rexEvents } from "./rex-events.mjs";
 import * as inbox from "./inbox.mjs";
 
 const SCAN_MS = Number(process.env.DECISIONS_SCAN_SECONDS || 15) * 1000;
@@ -69,7 +68,7 @@ export async function serve() {
   const hosts = allowedHosts();
   const live = { items: [], scannedAt: null, scanning: false, error: null, focusedPane: null };
 
-  // Browsers listening on /api/events: told when you focus a session in herdr, and when the
+  // Browsers listening on /api/events: told when a session is focused, and when the
   // inbox changed (so they refresh at once instead of waiting for their next poll).
   const clients = new Set();
   const BOOT = `${process.pid}-${Date.now()}`;
@@ -110,9 +109,9 @@ export async function serve() {
     }
   }
 
-  // herdr's event stream: follow focus, and rescan soon after any session's status changes.
+  // Rex's event stream: rescan soon after any session's status changes or a program starts or ends.
   let soon = null;
-  const events = herdrEvents();
+  const events = rexEvents();
   events.on("focus", (pane) => {
     live.focusedPane = pane;
     broadcast("focus", focusEvent());
@@ -122,7 +121,7 @@ export async function serve() {
     soon = setTimeout(rescan, 800);
   });
   // The plugin's hooks append a line per turn start, turn end and permission prompt to
-  // ~/.decision-inbox/events/: a scan right away instead of waiting for herdr's status to change.
+  // ~/.decision-inbox/events/: a scan right away instead of waiting for Rex's status event.
   const spool = join(HOME, "events");
   await mkdir(spool, { recursive: true });
   try {
@@ -133,10 +132,6 @@ export async function serve() {
   } catch (e) {
     console.error(`can't watch ${spool}: ${e.message}`);
   }
-  herdr
-    .listAgents()
-    .then((agents) => (live.focusedPane = agents.find((a) => a.focused)?.pane_id ?? null))
-    .catch(() => {});
 
   // The question ids a page's decisions are tied to, with a "new" one as the id it was adopted as.
   const resolvedAsks = (slug, answers = []) => {
@@ -218,7 +213,7 @@ export async function serve() {
       broadcast("goto", { sessionId: b.sessionId ?? null });
       return { windows: clients.size };
     },
-    "POST /api/focus": async (b) => (await herdr.focus((await act(b)).pane), { ok: true }),
+    "POST /api/focus": async (b) => (await rex.focus((await act(b)).pane), { ok: true }),
   };
 
   const server = createServer(async (req, res) => {

@@ -1,6 +1,6 @@
 {
   "name": "decision-inbox",
-  "description": "The decision inbox for Claude Code sessions in herdr",
+  "description": "The decision inbox for Claude Code sessions in Rex",
   "owner": { "name": "Andrew Sprouse" },
   "plugins": [
     {

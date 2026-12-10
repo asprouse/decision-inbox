@@ -1,5 +1,5 @@
 // Where things live and how the server is reached. Everything can be set by environment,
-// so the same code runs on a laptop or on a headless dev box next to its herdr server.
+// so the same code runs on a laptop or on a headless dev box next to its Rex server.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";

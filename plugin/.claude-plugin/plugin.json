@@ -1,5 +1,5 @@
 {
   "name": "decisions",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Write visual explainers with /decisions:explain, and tell the decision inbox when a turn starts or ends (hooks that append a line; the session does no extra work)."
 }

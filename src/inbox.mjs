@@ -1,10 +1,10 @@
-// The inbox: every Claude session in herdr, with the questions it has open for you.
+// The inbox: every Claude session in Rex, with the questions it has open for you.
 // Each scan reads the transcripts (incrementally), brings each session's records up to date
 // (sessions.advance: at most one small model call per finished turn or terminal reply), and
 // derives what the page shows (sessions.view). Actions from the page are recorded as facts.
 import { basename, join } from "node:path";
 import { ROOT } from "./config.mjs";
-import * as herdr from "./herdr.mjs";
+import * as rex from "./rex.mjs";
 import { gitInfo } from "./git.mjs";
 import * as github from "./github.mjs";
 import * as sessions from "./sessions.mjs";
@@ -20,10 +20,9 @@ function repoName(cwd) {
   return m ? `${m[1]}/${m[2]}` : basename(cwd);
 }
 
-// Every Claude session in herdr (but this server's own pane and the inbox's own repo), with its turns.
+// Every Claude session running in Rex (but the inbox's own repo), with its turns.
 async function collect() {
-  const self = process.env.HERDR_PANE_ID;
-  const agents = (await herdr.listAgents()).filter((a) => a.agent === "claude" && a.pane_id !== self && !(a.cwd || "").startsWith(ROOT) && a.agent_session?.value);
+  const agents = (await rex.listAgents()).filter((a) => !(a.cwd || "").startsWith(ROOT));
   return Promise.all(
     agents.map(async (a) => {
       const id = a.agent_session.value;
@@ -32,9 +31,12 @@ async function collect() {
       return {
         id,
         info,
-        herdr: { status: a.agent_status },
+        terminal: { status: a.agent_status },
         meta: {
           pane: a.pane_id,
+          rexSession: a.rex_session,
+          rexSessionLabel: a.rex_session_label,
+          focused: a.focused,
           sessionId: id,
           status: a.agent_status,
           cwd: a.cwd,
@@ -78,13 +80,13 @@ export async function scan({ advance = true, onProgress } = {}) {
   const items = await Promise.all(
     all.map(async (x) => {
       const s = x.info ? await sessions.get(x.id) : null;
-      const v = sessions.view(s, x.info, x.herdr);
+      const v = sessions.view(s, x.info, x.terminal);
       return {
         id: x.meta.pane,
         ...x.meta,
         ...v,
-        // Its turn has ended, and herdr says working only because background agents still run.
-        backgroundWork: x.herdr.status === "working" && v.state !== "working",
+        // Its turn has ended, and Rex says working only because background agents still run.
+        backgroundWork: x.terminal.status === "working" && v.state !== "working",
         decisionId: `${x.id.slice(0, 8)}-${(v.endKey ?? "none").slice(0, 6)}`,
       };
     }),
@@ -129,9 +131,9 @@ function byPriority(a, b) {
 // Send your answer: typed into the session. askIds are the questions it answers; they close now.
 // A session mid-turn queues it until the turn ends.
 export async function answer(item, { text, askIds = [] }) {
-  if (item.status === "blocked") throw new Error(`${item.title} is waiting on a prompt in the session; open it in herdr to answer`);
+  if (item.status === "blocked") throw new Error(`${item.title} is waiting on a prompt in the session; open it in Rex to answer`);
   if (!text?.trim()) throw new Error("nothing to send");
-  await herdr.prompt(item.pane, text);
+  await rex.prompt(item.pane, text);
   await sessions.recordSend(item.sessionId, { text, askIds });
 }
 
@@ -146,7 +148,7 @@ export async function requestExplain(item, { askId, title, question }) {
   const cli = join(ROOT, "bin", "decisions.mjs");
   const d = item.decision?.decisions?.find((x) => x.askId === askId);
   const card = d?.options?.length ? ` The inbox shows it with these options: ${d.options.map((o, k) => `${k + 1}. ${o.label}${o.consequence ? ` (${o.consequence})` : ""}`).join("; ")}${d.recommended ? `, recommending ${d.recommended}` : ""}. Start from them, and change them or the recommendation if you find better.` : "";
-  await herdr.prompt(
+  await rex.prompt(
     item.pane,
     `[decision-inbox explain ${item.decisionId}] Write a visual explainer for this one decision: "${title}": ${question}${card} Use the decisions:explain skill if you have it, or run \`${cli} explainer guide\` and follow it. Start the page with \`${cli} explainer new "<title>" --session ${item.sessionId} --ask ${askId}\` so the inbox shows it under the decision. Its decision uses ask ${askId} (\`${cli} asks\` lists the session's questions), and your final question and options go in the page's x-answer block: the inbox puts them on the card.`,
   );
@@ -171,28 +173,11 @@ export function find(items, ref) {
   return items.find((i) => i.id === ref || i.sessionId === ref || i.sessionId?.startsWith(ref));
 }
 
-// Give each agent one line in herdr's sidebar, as the $line token: its open decision if it has
-// one, otherwise the session's title. Tokens expire, so a stopped server leaves nothing stale.
-const SIDEBAR_TTL_MS = 5 * 60_000;
+// The line each session shows under it in a terminal's sidebar. Rex has no per-session line, so
+// nothing is published; the text stays for the CLI.
 export function sidebarText(item) {
   if (item.inbox === "next") return `› ${item.decision.headline}`;
   if (item.inbox !== "open") return item.title;
   return `${item.status === "blocked" ? "■" : "⚑"} ${item.decision.headline}`;
 }
-
-// Each update makes herdr redraw, so a line is sent only when it changes, and otherwise just
-// often enough to keep it from expiring.
-const REFRESH_MS = SIDEBAR_TTL_MS - 60_000;
-const published = new Map(); // pane → { text, at }
-export async function publish(items) {
-  const now = Date.now();
-  await Promise.all(
-    items.map((i) => {
-      const text = sidebarText(i);
-      const last = published.get(i.pane);
-      if (last && last.text === text && now - last.at < REFRESH_MS) return null;
-      published.set(i.pane, { text, at: now });
-      return herdr.setToken(i.pane, "line", text, SIDEBAR_TTL_MS).catch(() => published.delete(i.pane));
-    }),
-  );
-}
+export async function publish() {}

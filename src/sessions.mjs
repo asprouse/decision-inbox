@@ -69,8 +69,20 @@ export async function advance(id, info, { log, onReading } = {}) {
       s = { v: V, id, seen: info.turns.map((t) => t.key), prompts: typed.length, asks: [], read: {}, sends: [], explain: {}, headline: "", situation: "", log: [] };
       note(s, "start", { turns: info.turns.length });
     }
-    const seen = new Set(s.seen);
+    let seen = new Set(s.seen);
     let changed = !s.seen.length;
+    // Back after a long gap (the inbox didn't see it for many prompts): what was open then is
+    // stale, so start again from the latest turn instead of replaying every reply.
+    const unseen = typed.filter((t) => !seen.has(t.key)).length;
+    if (s.seen.length && unseen > 5) {
+      for (const a of openAsks(s)) Object.assign(a, { status: "moot", closedIn: "catch-up" });
+      s.seen.push(...info.turns.map((t) => t.key).filter((k) => !seen.has(k)));
+      s.prompts += unseen;
+      s.read = {};
+      seen = new Set(s.seen);
+      changed = true;
+      note(s, "caught-up", { skipped: unseen });
+    }
     for (const t of info.turns) {
       if (seen.has(t.key)) continue;
       seen.add(t.key);
@@ -213,8 +225,8 @@ export const snooze = (id, until) => update(id, (s) => ((s.snoozedUntil = until)
 
 // --- The view: one function from the facts to what the page shows. ---
 
-// herdr: { status } from herdr. info: the transcript's turns. s: the stored session (null if new).
-export function view(s, info, herdr) {
+// terminal: { status } from Rex (Claude Code's own OSC 7501 report). info: the transcript's turns. s: the stored session (null if new).
+export function view(s, info, terminal) {
   const last = info?.turns.at(-1) ?? null;
   const prompts = s?.prompts ?? 0;
   const open = (s ? openAsks(s) : []).filter((a) => !hidden(a) && a.tier !== "not");
@@ -226,7 +238,7 @@ export function view(s, info, herdr) {
   // The turn running now: yours from the inbox, or one the session started (or you typed).
   const running = last && !last.ended;
   const answering = Boolean(running && s?.sends.some((x) => x.matched === last.key));
-  const state = herdr.status === "blocked" ? "blocked" : running ? "working" : reading ? "reading" : shown.length ? "waiting" : "idle";
+  const state = terminal.status === "blocked" ? "blocked" : running ? "working" : reading ? "reading" : shown.length ? "waiting" : "idle";
   const decisions = shown.map((a) => ({
     askId: a.id,
     title: a.title || a.question,

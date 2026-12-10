@@ -1,7 +1,7 @@
 {
   "name": "decision-inbox",
   "version": "0.1.0",
-  "description": "An inbox of the decisions your Claude Code sessions in herdr are waiting on",
+  "description": "An inbox of the decisions your Claude Code sessions in Rex are waiting on",
   "type": "module",
   "bin": {
     "decisions": "bin/decisions.mjs"

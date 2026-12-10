@@ -1,4 +1,4 @@
-// Decision inbox: lists what herdr's Claude sessions are waiting on, shows each decision
+// Decision inbox: lists what your Claude sessions in Rex are waiting on, shows each decision
 // (the session's own explainer when it has written one), and sends your answer back.
 import { marked } from "/vendor/marked/marked.esm.js";
 import DOMPurify from "/vendor/dompurify/purify.es.mjs";
@@ -122,7 +122,7 @@ function renderList() {
   const open = st.data.items.filter(isOpen).length;
   $("#count").textContent = open ? `${open} to move` : "inbox zero";
   $("#count").className = `count ${open ? "warn" : "good"}`;
-  $("#status").textContent = st.data.error ? `herdr: ${st.data.error}` : st.data.scanning ? "scanning…" : st.data.scannedAt ? (Date.now() - Date.parse(st.data.scannedAt) < 60000 ? "scanned just now" : `scanned ${ago(st.data.scannedAt)} ago`) : "starting…";
+  $("#status").textContent = st.data.error ? `Rex: ${st.data.error}` : st.data.scanning ? "scanning…" : st.data.scannedAt ? (Date.now() - Date.parse(st.data.scannedAt) < 60000 ? "scanned just now" : `scanned ${ago(st.data.scannedAt)} ago`) : "starting…";
 }
 
 // Turns PR and ticket references into links: full URLs, owner/repo#123, repo#123 (a repo in the
@@ -558,7 +558,7 @@ function composer(i) {
   // While the brief is being rewritten its questions may already be out of date, so replies wait.
   // While it updates you can still reply: the banner says the brief may be a turn behind.
   const hold = blocked;
-  const ta = h("textarea", { rows: 1, disabled: hold, placeholder: blocked ? "waiting on a prompt in the session: open it in herdr to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵" });
+  const ta = h("textarea", { rows: 1, disabled: hold, placeholder: blocked ? "waiting on a prompt in the session: open it in Rex to answer" : total ? "pick an answer for each decision, or write your own  ⌘↵" : "write a reply  ⌘↵" });
   ta.value = st.drafts[i.sessionId] ?? "";
   const fit = () => {
     ta.style.height = "auto";
@@ -623,7 +623,7 @@ function renderMain() {
     h(
       "div",
       { class: "actions" },
-      h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in herdr"), title: "Open in herdr: switch herdr to this session" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in herdr")),
+      h("button", { class: "btn", type: "button", onclick: () => act("focus", i, "opened in Rex"), title: "Open in Rex: show this session in the Rex app" }, h("span", { class: "ico" }, "↗"), h("span", { class: "lbl" }, "open in Rex")),
       h("button", { class: "btn ghost", type: "button", onclick: () => whatsNext(i), title: "Clear these decisions and ask the session what's next (any it raises again come back)" }, h("span", { class: "ico" }, "⟲"), h("span", { class: "lbl" }, "what's next?")),
       h("button", { class: "btn ghost", type: "button", onclick: () => reread(i), title: "Read the latest turn again, if the questions look wrong" }, h("span", { class: "ico" }, "↻"), h("span", { class: "lbl" }, "re-read")),
       h("button", { class: "btn ghost", type: "button", onclick: () => act("snooze", i, "snoozed for an hour"), title: "Snooze for an hour" }, h("span", { class: "ico" }, "⏾"), h("span", { class: "lbl" }, "snooze")),
@@ -690,9 +690,9 @@ function mainSlots(main) {
 }
 
 function statusLines(i) {
-  const open = (e) => (e.preventDefault(), act("focus", i, "opened in herdr"));
+  const open = (e) => (e.preventDefault(), act("focus", i, "opened in Rex"));
   return [
-    i.state === "blocked" ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in herdr")) : null,
+    i.state === "blocked" ? h("p", { class: "status paused" }, "! waiting on a permission prompt in the session; answer it there · ", h("a", { href: "#", onclick: open }, "open in Rex")) : null,
     i.backgroundWork ? h("p", { class: "status" }, "background agents are still running; its turn has ended, so what you send runs now") : null,
     i.state === "working"
       ? h("p", { class: "status" }, h("span", { class: "spinner" }), `${i.answering ? "working on your answer" : "the session is working"}${i.turnStartedAt ? ` (${elapsedText(Date.parse(i.turnStartedAt))})` : ""}; these are still open. What you send is queued until its turn ends.`)
@@ -773,14 +773,14 @@ function followHerdr(sessionId) {
   if (document.activeElement?.tagName === "TEXTAREA") document.activeElement.blur();
   select(sessionId);
 }
-// "herdr is on X · go there", in the bar, while you finish the answer you're on.
+// "Rex is on X · go there", in the bar, while you finish the answer you're on.
 function renderHerdrNote() {
   document.querySelector(".herdr-on")?.remove();
   const target = st.herdrOn && st.data?.items.find((x) => x.sessionId === st.herdrOn);
   const bar = document.querySelector(".bar");
   if (!target || !bar) return;
   bar.insertBefore(
-    h("span", { class: "herdr-on", title: `herdr is on ${target.title}` }, h("span", { class: "lbl" }, "herdr is on "), h("span", { class: "ico" }, "herdr → "), h("b", {}, target.title), h("span", { class: "lbl" }, " · "), h("a", { href: "#", class: "lbl", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, "go there"), h("a", { href: "#", class: "ico go", title: "go there", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, " ⏎"), h("a", { href: "#", class: "x", title: "stay here", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), renderHerdrNote()) }, "✕")),
+    h("span", { class: "herdr-on", title: `Rex is on ${target.title}` }, h("span", { class: "lbl" }, "Rex is on "), h("span", { class: "ico" }, "Rex → "), h("b", {}, target.title), h("span", { class: "lbl" }, " · "), h("a", { href: "#", class: "lbl", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, "go there"), h("a", { href: "#", class: "ico go", title: "go there", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), select(target.sessionId)) }, " ⏎"), h("a", { href: "#", class: "x", title: "stay here", onclick: (e) => (e.preventDefault(), (st.herdrOn = null), renderHerdrNote()) }, "✕")),
     bar.querySelector(".tabs"),
   );
 }

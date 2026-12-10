@@ -17,7 +17,7 @@ An explainer is one HTML page built from the explainer kit: the house look, stan
    - Anything else: explain what the user named, or what this conversation is about.
 2. **If the page has decisions, get the inbox's questions:** `decisions asks` lists this session's open questions and their ids. Every decision on the page is exactly one of them: the same question, one per decision, never two bundled into one. A question the page needs that the inbox doesn't have is `"new"`, and the inbox adds it. Leave out decisions that aren't the user's to make.
 3. **Gather the facts** from the code, the repo and this conversation, until every claim on the page is one you can source. Numbers come with where they came from and when (`gh pr list`, a query, `git log`, 9 Nov 2026).
-4. **Start the page:** `decisions explainer new "<title>"`, with the `--session` and `--ask` the inbox's request gives, if it asked. A page you start in a herdr pane is linked to this session either way. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
+4. **Start the page:** `decisions explainer new "<title>"`, with the `--session` and `--ask` the inbox's request gives, if it asked. A page you start from a session is linked to it either way. It prints the page's `slug` and `url`. The title is a short name, like "One router for PR CI".
 5. **Get the kit:** `decisions explainer reference` prints every component with its markup. Build the page from those components.
 6. **Write and check the page** in one command, following *Writing the page* below:
    ```sh

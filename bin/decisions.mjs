@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// decisions — the decisions your Claude Code sessions in herdr are waiting on, in a web inbox,
+// decisions — the decisions your Claude Code sessions in Rex are waiting on, in a web inbox,
 // and the visual explainers sessions write about them.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -7,16 +7,17 @@ import { mkdir, open as openFile, readFile, stat, writeFile } from "node:fs/prom
 import { basename, dirname, join } from "node:path";
 import { HOME, PUBLIC_URL, ROOT } from "../src/config.mjs";
 import * as explainers from "../src/explainers.mjs";
-import * as herdr from "../src/herdr.mjs";
+import * as rex from "../src/rex.mjs";
+import { ownSessionId } from "../src/self.mjs";
 import * as inbox from "../src/inbox.mjs";
 
-const HELP = `decisions — what your herdr Claude sessions are waiting on you to decide
+const HELP = `decisions — what your Claude sessions in Rex are waiting on you to decide
 
-  decisions serve               run the web inbox and explainer host (also keeps herdr's sidebar current)
-  decisions open [<id>] [--focused] [--tab] [--print]
+  decisions serve               run the web inbox and explainer host
+  decisions open [<id>] [--focused] [--block <rex block>] [--tab] [--print]
                                 open the inbox in its own window, starting the server if needed; if one
-                                is open already, show the session there (--focused: the session herdr
-                                has focused; --tab: a normal browser tab; --print: only print the URL)
+                                is open already, show the session there (--focused: the session in this Rex
+                                pane; --tab: a normal browser tab; --print: only print the URL)
 
   decisions list [--json] [--all] [--cached]
                                 scan sessions and list their open questions (--cached: no model calls)
@@ -25,7 +26,7 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
   decisions explain <id> [n]    ask that session for an explainer of its nth open question (default 1)
   decisions dismiss <id>        hide until the session finishes another turn
   decisions snooze <id> [min]   hide for a while (default 60 minutes)
-  decisions focus <id>          switch herdr to that session
+  decisions focus <id>          show that session in the Rex app
   decisions asks [--session <id>] [--json]
                                 this session's open questions and their ids, for an explainer's decisions
 
@@ -41,7 +42,7 @@ const HELP = `decisions — what your herdr Claude sessions are waiting on you t
 `;
 
 // Flags: --name value, or --name alone for booleans.
-const VALUED = new Set(["--decision", "--eyebrow", "--session", "--ask"]);
+const VALUED = new Set(["--decision", "--eyebrow", "--session", "--ask", "--block"]);
 const raw = process.argv.slice(2);
 const flags = new Map();
 const pos = [];
@@ -150,7 +151,6 @@ const commands = {
   async serve() {
     // The inbox leaves out the pane a CLI command runs in (the walkthrough agent's own pane).
     // The server serves every session, whichever pane happened to start it.
-    delete process.env.HERDR_PANE_ID;
     const { serve } = await import("../src/server.mjs");
     await serve();
   },
@@ -159,7 +159,10 @@ const commands = {
     await ensureServer();
     let sessionId = null;
     if (flags.has("--focused")) {
-      sessionId = (await herdr.listAgents().catch(() => [])).find((a) => a.focused && a.agent_session?.value)?.agent_session.value ?? null;
+      sessionId = (process.env.REX_BLOCK && (await rex.listAgents().catch(() => [])).find((a) => a.pane_id === process.env.REX_BLOCK)?.agent_session.value) || null;
+    } else if (flags.get("--block")) {
+      // From a Rex key binding: the focused pane.
+      sessionId = (await rex.listAgents().catch(() => [])).find((a) => a.pane_id === flags.get("--block"))?.agent_session.value ?? null;
     } else if (pos[0]) {
       sessionId = (await item(pos[0])).sessionId;
     }
@@ -226,11 +229,11 @@ const commands = {
   },
 
   // The session's open questions and their ids, for an explainer's decisions to use. The session is
-  // the one running in this herdr pane, unless --session names it.
+  // the one this command runs in, unless --session names it.
   async asks() {
     let id = flags.get("--session");
-    if (!id && process.env.HERDR_PANE_ID) id = (await herdr.listAgents().catch(() => [])).find((a) => a.pane_id === process.env.HERDR_PANE_ID)?.agent_session?.value;
-    if (!id) die("no session: run it in the session's herdr pane, or give --session <id>");
+    if (!id) id = ownSessionId();
+    if (!id) die("no session: run it from a Claude session, or give --session <id>");
     const { openQuestions } = await import("../src/sessions.mjs");
     const qs = await openQuestions(id);
     if (flags.has("--json")) return console.log(JSON.stringify(qs, null, 2));
@@ -241,7 +244,7 @@ const commands = {
   },
 
   async focus() {
-    await herdr.focus((await item(pos[0])).pane);
+    await rex.focus((await item(pos[0])).pane);
   },
 
 
@@ -252,9 +255,9 @@ const commands = {
     if (sub === "new") {
       const title = pos.join(" ");
       if (!title) die('give a title: decisions explainer new "Title"');
-      // The session writing it: given, or the one running in this herdr pane.
+      // The session writing it: given, or the one this command runs in.
       let session = flags.get("--session") || "";
-      if (!session && process.env.HERDR_PANE_ID) session = (await herdr.listAgents().catch(() => [])).find((a) => a.pane_id === process.env.HERDR_PANE_ID)?.agent_session?.value ?? "";
+      if (!session) session = ownSessionId() ?? "";
       const x = await explainers.create({ title, decision: flags.get("--decision") || "", eyebrow: flags.get("--eyebrow") || "", session, ask: flags.get("--ask") || "" });
       console.log(`slug: ${x.slug}\nfile: ${x.file}\nurl:  ${x.url}`);
       if (!(await serverUp())) console.log(`(the server isn't running; start it with: decisions open)`);
