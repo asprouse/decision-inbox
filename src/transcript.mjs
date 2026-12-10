@@ -93,6 +93,8 @@ function slimEntry(e) {
     isSidechain: e.isSidechain,
     isMeta: e.isMeta,
     promptSource: e.promptSource,
+    // The summary a compacted session continues from: written by Claude Code, not a prompt.
+    injected: Boolean(e.isCompactSummary || e.isVisibleInTranscriptOnly),
     message: { content, stop_reason: e.message?.stop_reason },
   };
 }
@@ -100,7 +102,7 @@ function slimEntry(e) {
 // A user entry is a prompt: typed by you (or sent from the inbox), not a tool result, injected
 // meta text, or a system message such as a background task's notification.
 function promptText(entry) {
-  if (entry.type !== "user" || entry.isSidechain || entry.isMeta || entry.promptSource === "system") return null;
+  if (entry.type !== "user" || entry.isSidechain || entry.isMeta || entry.injected || entry.promptSource === "system") return null;
   const c = entry.message?.content;
   const text =
     typeof c === "string"
@@ -171,7 +173,7 @@ export async function sessionTurns(sessionId, cwd) {
     } else if (cur) cur.entries.push(e);
   }
   const out = turns.map((t, n) => {
-    const main = t.entries.filter((e) => !e.isSidechain);
+    const main = t.entries.filter((e) => !e.isSidechain && !e.injected);
     const last = main.at(-1);
     const ended = n < turns.length - 1 || (last?.type === "assistant" && last.message?.stop_reason === "end_turn");
     return {

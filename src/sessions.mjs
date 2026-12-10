@@ -236,7 +236,9 @@ export function view(s, info, terminal) {
   const shown = (recent.length ? recent : aged).sort((a, b) => a.since - b.since || (a.order ?? 0) - (b.order ?? 0));
   const reading = Boolean(last?.ended && !last.explain && s?.read?.[last.key] !== last.endKey);
   // The turn running now: yours from the inbox, or one the session started (or you typed).
-  const running = last && !last.ended;
+  // Claude Code's own live report wins: done or idle means no turn is running, whatever the
+  // transcript's last entry suggests (a compaction summary, a turn cut off).
+  const running = last && !last.ended && !["done", "idle"].includes(terminal.status);
   const answering = Boolean(running && s?.sends.some((x) => x.matched === last.key));
   const state = terminal.status === "blocked" ? "blocked" : running ? "working" : reading ? "reading" : shown.length ? "waiting" : "idle";
   const decisions = shown.map((a) => ({
