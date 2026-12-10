@@ -12,8 +12,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const APP_CLI = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
-export const REX = process.env.REX_BIN || (existsSync(APP_CLI) ? APP_CLI : "rex");
+// Rex's own up-to-date copy (on the PATH in Rex terminals), else the one inside the app.
+const CLIS = [join(homedir(), "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"), "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"];
+export const REX = process.env.REX_BIN || CLIS.find((p) => existsSync(p)) || "rex";
 const CLAUDE_SESSIONS = join(homedir(), ".claude", "sessions");
 
 export async function rex(args, { json = true, input } = {}) {

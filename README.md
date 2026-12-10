@@ -27,13 +27,13 @@ You need macOS or Linux with:
    claude plugin install decisions@decision-inbox
    ```
    Sessions pick it up when they start or resume.
-3. **Add a Rex key** to open the inbox on the session in the focused pane. In `~/.config/rex/init.lua` (use the full path to `node`), then `rex config reload`:
+3. **Add a Rex key** to open the inbox on the session in the focused pane. In `~/.config/rex/init.lua`, with full paths (`command -v node` prints node's; the key doesn't run with your shell's `PATH`), then run `rex config reload` in a Rex terminal:
    ```lua
    rex.action{
      name = "decisions_open",
      title = "Open the decision inbox",
      run = function(ctx)
-       rex.exec{ "/path/to/node", os.getenv("HOME") .. "/code/decision-inbox/bin/decisions.mjs", "open", "--block", ctx.block_id or "" }
+       rex.exec{ "/full/path/to/node", "/Users/you/code/decision-inbox/bin/decisions.mjs", "open", "--block", ctx.block_id or "" }
      end,
    }
    rex.bind("cmd+shift+i", "decisions_open")
