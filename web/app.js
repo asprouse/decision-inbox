@@ -590,8 +590,30 @@ function composer(i) {
 // The home page: every session's open decisions on one page, the one waiting longest first, each
 // answerable in place with its own reply bar. Rex doesn't say which session its app is showing,
 // so this is how the inbox covers them all at once.
+// How the all-sessions page is ordered; remembered across reloads.
+const SORTS = {
+  newest: ["newest", "most recent first", (a, b) => (b.waitingSince ?? "").localeCompare(a.waitingSince ?? "")],
+  oldest: ["oldest", "waiting longest first", (a, b) => (a.waitingSince ?? "").localeCompare(b.waitingSince ?? "")],
+  most: ["most decisions", "most open decisions first", (a, b) => openCount(b) - openCount(a) || (b.waitingSince ?? "").localeCompare(a.waitingSince ?? "")],
+  repo: ["repo", "by repo, then most recent", (a, b) => (a.repoName || a.repo || "").localeCompare(b.repoName || b.repo || "") || (b.waitingSince ?? "").localeCompare(a.waitingSince ?? "")],
+};
+function allSort() {
+  try {
+    const v = localStorage.getItem("decisions-sort");
+    if (SORTS[v]) return v;
+  } catch {}
+  return "newest";
+}
+function setAllSort(v) {
+  try {
+    localStorage.setItem("decisions-sort", v);
+  } catch {}
+  render();
+}
+
 function allView() {
-  const waiting = st.data.items.filter((i) => openCount(i) > 0 && !isWorking(i) && i.inbox !== "dismissed" && i.inbox !== "snoozed").sort((a, b) => (a.waitingSince ?? "").localeCompare(b.waitingSince ?? ""));
+  const sort = allSort();
+  const waiting = st.data.items.filter((i) => openCount(i) > 0 && !isWorking(i) && i.inbox !== "dismissed" && i.inbox !== "snoozed").sort(SORTS[sort][2]);
   const working = st.data.items.filter((i) => isWorking(i) || (i.inbox === "working" && !openCount(i)));
   const total = waiting.reduce((n, i) => n + openCount(i), 0);
   return h(
@@ -601,7 +623,10 @@ function allView() {
       "header",
       { class: "all-head" },
       h("h1", { class: "plain" }, waiting.length ? `${total} decision${total === 1 ? "" : "s"} in ${waiting.length} session${waiting.length === 1 ? "" : "s"}` : "inbox zero"),
-      h("p", { class: "dim" }, waiting.length ? "the session waiting longest first · each has its own reply" : "nothing is waiting on you", working.length ? ` · ${working.length} working` : ""),
+      h("p", { class: "dim" }, waiting.length ? `${SORTS[sort][1]} · each has its own reply` : "nothing is waiting on you", working.length ? ` · ${working.length} working` : ""),
+      waiting.length > 1
+        ? h("div", { class: "all-sort", role: "radiogroup", "aria-label": "Order" }, Object.entries(SORTS).map(([k, [label, title]]) => h("button", { type: "button", class: `sort-btn${k === sort ? " on" : ""}`, role: "radio", "aria-checked": String(k === sort), title, onclick: () => setAllSort(k) }, label)))
+        : null,
     ),
     waiting.map((i) => {
       const b = briefOf(i.decision);
