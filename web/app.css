@@ -374,3 +374,20 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .all-session .dec + .dec { margin-top: 10px; }
 .all-session .dec .question { font-size: 15px; }
 .all-session .dec-context { font-size: 13px; }
+/* Fit any width: cards shrink with the window (a grid item won't go below its widest line unless
+   told), the header's details truncate, and the title and "open in Rex" keep their place. */
+.all-view { grid-template-columns: minmax(0, 1fr); width: 100%; box-sizing: border-box; }
+.all-session { min-width: 0; }
+.all-session-head { flex-wrap: nowrap; align-items: center; min-width: 0; }
+.all-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-session-head .crumbs { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.all-session-head .grow { display: none; }
+.all-session-head .btn { flex: none; }
+.all-session > .composer { min-width: 0; padding: 10px 0 0; }
+.all-session > .composer textarea { min-width: 0; }
+@media (max-width: 760px) {
+  .all-view { padding: 14px 12px 32px; }
+  .all-session { padding: 14px 12px 12px; }
+  .all-session-head { flex-wrap: wrap; }
+  .all-title { white-space: normal; flex-basis: 100%; }
+}

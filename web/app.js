@@ -660,7 +660,8 @@ function crumbs(i) {
   if (i.worktree) bits.push(h("span", { class: "wt", title: "worktree" }, `⎇ ${i.worktree}`));
   if (i.branch && i.branch !== i.worktree) bits.push(i.github ? h("a", { class: "br", href: `https://github.com/${i.github}/tree/${i.branch}`, target: "_blank", rel: "noopener", title: "branch" }, i.branch) : h("span", { class: "br", title: "branch" }, i.branch));
   bits.push(h("span", { class: "dim" }, i.status === "working" || justSent(i) ? "working" : `waiting ${ago(i.waitingSince) || "now"}`));
-  bits.push(h("span", { class: "dim", title: `session: ${i.title}` }, i.pane));
+  // A Rex block id is long; its last few characters are enough to tell panes apart.
+  bits.push(h("span", { class: "dim", title: `pane ${i.pane}\nsession: ${i.title}` }, String(i.pane).replace(/^block:.*(.{6})$/, "pane …$1")));
   const full = [i.github ?? repoLabel, i.worktree && `worktree ${i.worktree}`, i.branch && `branch ${i.branch}`, `pane ${i.pane}`, `session: ${i.title}`].filter(Boolean).join("\n");
   return h("div", { class: "crumbs", title: full }, bits.flatMap((b, n) => (n ? [h("span", { class: "sep" }, "·"), b] : [b])));
 }
