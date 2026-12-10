@@ -350,10 +350,12 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .revised { font-size: 11.5px; color: var(--mauve); margin-top: -4px; }
 /* All sessions: every session's open decisions on one page, each with its own reply bar. */
 .all-view { display: grid; gap: 28px; max-width: 980px; margin: 0 auto; padding: 20px 24px 40px; }
-.all-head h1 { font-size: 18px; }
+/* Levels on this page: session title > decision question > context; the page heading and each
+   session's situation stay quiet, so the sessions and their questions lead. */
+.all-head h1 { font: 700 13px var(--mono); color: var(--subtext0); text-transform: lowercase; letter-spacing: 0.02em; }
 .all-session { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid var(--surface0); border-radius: 6px; background: var(--mantle); }
 .all-session-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
-.all-title { font-weight: 700; font-size: 15px; color: var(--text); text-decoration: none; }
+.all-title { font: 700 19px/1.35 var(--mono); color: var(--text); text-decoration: none; }
 .all-title:hover { color: var(--lavender); }
 .all-session-head .grow { flex: 1; }
 .all-session > .composer { position: static; border-radius: 4px; }
@@ -364,3 +366,11 @@ body.app.nav-collapsed .nav-open { display: inline-block; padding: 3px 6px; }
 .sort-btn { font: inherit; font-size: 11.5px; color: var(--subtext0); background: none; border: 1px solid var(--surface1); border-radius: 3px; padding: 2px 9px; cursor: pointer; }
 .sort-btn:hover { border-color: var(--lavender); color: var(--text); }
 .sort-btn.on { color: var(--on-accent); background: var(--lavender); border-color: var(--lavender); }
+.all-session { gap: 16px; padding: 18px 20px 14px; }
+.all-session-head { padding-bottom: 10px; border-bottom: 1px solid var(--surface0); }
+.all-session-head .crumbs { flex: 0 1 auto; font-size: 11.5px; }
+.all-session > .situation { font-size: 12.5px; line-height: 1.6; color: var(--overlay1); margin-top: -4px; }
+.all-session .dec { gap: 8px; }
+.all-session .dec + .dec { margin-top: 10px; }
+.all-session .dec .question { font-size: 15px; }
+.all-session .dec-context { font-size: 13px; }
