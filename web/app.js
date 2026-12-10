@@ -101,6 +101,10 @@ const GLYPH = { high: "●", normal: "●", low: "●", blocked: "■", working:
 function renderList() {
   const list = $("#list");
   list.replaceChildren();
+  const all = st.data.items.reduce((n, i) => n + (openCount(i) > 0 && !isWorking(i) && i.inbox !== "dismissed" && i.inbox !== "snoozed" ? openCount(i) : 0), 0);
+  list.append(
+    h("a", { class: `row all-row${st.sel ? "" : " sel"}`, href: "#", title: "Every session's open decisions on one page (esc)", onclick: (e) => (e.preventDefault(), select(null)) }, h("span", { class: "glyph normal" }, "≡"), h("span", { class: "head" }, "all sessions"), h("span", { class: "age" }, all ? String(all) : ""), h("span", { class: "sub" }, all ? "every open decision, on one page" : "nothing waiting")),
+  );
   for (const [name, xs] of groups(st.data.items)) {
     if (!xs.length) continue;
     list.append(h("div", { class: "group" }, name.toLowerCase(), h("span", { class: "n" }, xs.length)));
@@ -248,9 +252,10 @@ function noteBox(i, d, n) {
     const label = k !== undefined ? `✓ ${d.options[k].label}${ta.value.trim() ? " + note" : ""}` : ta.value.trim() ? "✎ your answer" : "";
     if (top && label && !chosen) top.append((chosen = h("span", { class: "chosen" })));
     if (chosen) label ? (chosen.textContent = label) : chosen.remove();
-    const bar = document.querySelector(".composer textarea");
+    const scope = ta.closest(".all-session") ?? document;
+    const bar = scope.querySelector(".composer textarea");
     if (bar) bar.value = st.drafts[i.sessionId];
-    const progress = document.querySelector(".composer .progress");
+    const progress = scope.querySelector(".composer .progress");
     if (progress) {
       const total = briefOf(i.decision).decisions.length;
       progress.textContent = `${answeredCount(i)}/${total}`;
@@ -582,6 +587,47 @@ function composer(i) {
   );
 }
 
+// The home page: every session's open decisions on one page, the one waiting longest first, each
+// answerable in place with its own reply bar. Rex doesn't say which session its app is showing,
+// so this is how the inbox covers them all at once.
+function allView() {
+  const waiting = st.data.items.filter((i) => openCount(i) > 0 && !isWorking(i) && i.inbox !== "dismissed" && i.inbox !== "snoozed").sort((a, b) => (a.waitingSince ?? "").localeCompare(b.waitingSince ?? ""));
+  const working = st.data.items.filter((i) => isWorking(i) || (i.inbox === "working" && !openCount(i)));
+  const total = waiting.reduce((n, i) => n + openCount(i), 0);
+  return h(
+    "div",
+    { class: "all-view" },
+    h(
+      "header",
+      { class: "all-head" },
+      h("h1", { class: "plain" }, waiting.length ? `${total} decision${total === 1 ? "" : "s"} in ${waiting.length} session${waiting.length === 1 ? "" : "s"}` : "inbox zero"),
+      h("p", { class: "dim" }, waiting.length ? "the session waiting longest first · each has its own reply" : "nothing is waiting on you", working.length ? ` · ${working.length} working` : ""),
+    ),
+    waiting.map((i) => {
+      const b = briefOf(i.decision);
+      return h(
+        "section",
+        { class: "all-session", id: `all-${i.sessionId}` },
+        h(
+          "header",
+          { class: "all-session-head" },
+          h("a", { class: "all-title", href: `#s=${i.sessionId}`, onclick: (e) => (e.preventDefault(), select(i.sessionId)), title: "Open this session's page" }, i.title),
+          crumbs(i),
+          h("span", { class: "grow" }),
+          h("button", { class: "btn ghost", type: "button", onclick: () => act("focus", i, "opened in Rex"), title: "Show this session in the Rex app" }, "open in Rex ↗"),
+        ),
+        ...statusLines(i),
+        b.situation ? h("p", { class: "situation" }, linkify(b.situation, i)) : null,
+        b.decisions.map((d, n) => decisionBlock(i, d, n, b.decisions.length, n)),
+        composer(i),
+      );
+    }),
+    working.length
+      ? h("p", { class: "all-working dim" }, "working: ", working.map((i, k) => [k ? " · " : "", h("a", { href: `#s=${i.sessionId}`, onclick: (e) => (e.preventDefault(), select(i.sessionId)) }, i.title)]))
+      : null,
+  );
+}
+
 function crumbs(i) {
   const bits = [];
   const repoLabel = i.repoName || i.repo;
@@ -608,9 +654,12 @@ function renderMain() {
   const main = $("#main");
   const i = selected();
   if (!i) {
-    const open = st.data.items.filter(isOpen).length;
     st.slots = null;
-    main.replaceChildren(h("div", { class: "empty" }, h("b", {}, open ? `${open} sessions to move` : "inbox zero"), h("p", {}, open ? "pick one on the left, or press j" : "nothing is waiting on you")));
+    parkFrames();
+    const scroll = main.scrollTop;
+    main.replaceChildren(allView());
+    placeFrames();
+    main.scrollTop = scroll;
     return;
   }
   const tab = st.tab && (st.tab !== "message" || i.message) ? st.tab : "decide";
@@ -721,6 +770,7 @@ async function send(i, text) {
     // open), and turns into its next decision when it has one.
     st.sent[i.sessionId] = { text, at: Date.now() };
     st.herdrOn = null;
+    if (!st.sel) toast(`sent to ${i.title}`);
     render();
     refresh();
   } catch (e) {
@@ -931,6 +981,7 @@ async function refresh() {
 
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("textarea, input, dialog")) return;
+  if (e.key === "Escape" && st.sel) return select(null);
   const xs = ordered();
   const idx = xs.findIndex((x) => x.sessionId === st.sel);
   if (e.key === "j" || e.key === "ArrowDown") select(xs[Math.min(xs.length - 1, idx + 1)]?.sessionId ?? st.sel);

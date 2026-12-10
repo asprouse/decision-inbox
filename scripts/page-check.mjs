@@ -24,6 +24,6 @@ try {
 await new Promise((r) => setTimeout(r, 3000));
 if (w.__err) errors.push(`async: ${w.__err}`);
 const d = w.document;
-console.log(`sessions ${d.querySelectorAll("#list .row").length} · decisions ${d.querySelectorAll(".dec").length} · explainer cards ${d.querySelectorAll(".explainer-card").length}`);
+console.log(`sessions ${d.querySelectorAll("#list .row").length} · all-sessions groups ${d.querySelectorAll(".all-session").length} · decisions ${d.querySelectorAll(".dec").length} · reply bars ${d.querySelectorAll(".composer").length} · explainer cards ${d.querySelectorAll(".explainer-card").length}`);
 console.log(`errors: ${errors.length ? errors.join("\n  ") : "none"}`);
 process.exit(errors.length ? 1 : 0);
