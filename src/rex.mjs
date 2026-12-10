@@ -46,7 +46,19 @@ function statusOf(records) {
 // Every Claude session running in Rex, shaped as the inbox reads agents:
 // { pane_id (block), rex_session, agent: "claude", agent_session: { value }, agent_status, cwd,
 //   focused (the focused block of its session's active window), terminal_title_stripped }.
-export async function listAgents() {
+// Listing costs a CLI call per session and two per pane, and a rescan asks several times in a
+// row, so callers within a moment of each other share one listing.
+const FRESH_MS = 1500;
+let last = null; // { at, promise }
+export function listAgents({ fresh = false } = {}) {
+  if (!fresh && last && Date.now() - last.at < FRESH_MS) return last.promise;
+  const promise = listAgentsNow();
+  last = { at: Date.now(), promise };
+  promise.catch(() => (last = null));
+  return promise;
+}
+
+async function listAgentsNow() {
   const { sessions = [] } = await rex(["ls", "--json"]);
   const perSession = await Promise.all(
     sessions.map(async (s) => {
@@ -86,7 +98,7 @@ export async function listAgents() {
 }
 
 async function sessionFor(block) {
-  if (!sessionOf.has(block)) await listAgents();
+  if (!sessionOf.has(block)) await listAgents({ fresh: true });
   const s = sessionOf.get(block);
   if (!s) throw new Error(`no Rex session holds ${block}`);
   return s;
