@@ -9,7 +9,7 @@ import { createReadStream, watch } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
-import { HOME, HOST, PORT, PUBLIC_URL, ROOT } from "./config.mjs";
+import { HOME, HOST, LINEAR_WORKSPACE, PORT, PUBLIC_URL, ROOT, TICKET_PATTERN } from "./config.mjs";
 import * as explainers from "./explainers.mjs";
 import * as herdr from "./herdr.mjs";
 import { herdrEvents } from "./herdr-events.mjs";
@@ -252,7 +252,7 @@ export async function serve() {
       }
 
       if (path === "/" || path === "/index.html") {
-        const html = (await readFile(join(ROOT, "web", "index.html"), "utf8")).replace("{{token}}", token);
+        const html = (await readFile(join(ROOT, "web", "index.html"), "utf8")).replace("{{token}}", token).replace("{{linear}}", LINEAR_WORKSPACE).replace("{{tickets}}", TICKET_PATTERN.replace(/"/g, "&quot;"));
         return send(res, 200, TYPES[".html"], html, { "cache-control": "no-store" });
       }
 

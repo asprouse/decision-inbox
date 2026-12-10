@@ -50,6 +50,16 @@ Sessions pick it up when they start. To try a change first: `claude --plugin-dir
 
 Mermaid, with the ELK layout engine, themed from the kit's color tokens at render time so they follow light and dark. Flowcharts get semantic classes (`:::accent`, `:::good`, `:::bad`, `:::warn`, `:::info`, `:::muted`, `:::solid`). Mermaid and ELK are served from `node_modules`, so pages work offline apart from Google Fonts.
 
+## Settings
+
+Optional, in `~/.decision-inbox/config.json` (environment variables override them):
+
+```json
+{ "linearWorkspace": "your-workspace", "ticketPattern": "[A-Z][A-Z0-9]{1,9}-\\d+" }
+```
+
+`linearWorkspace` turns ticket ids like `ABC-123` into links to `linear.app/<workspace>/issue/ABC-123`. Also `DECISIONS_PORT`, `DECISIONS_HOST`, `DECISIONS_PUBLIC_URL`, `DECISIONS_HOME` and `DECISIONS_MODEL` (see `src/config.mjs` and `src/extract.mjs`).
+
 ## Security
 
 The server can type into your Claude sessions, so:
@@ -73,3 +83,7 @@ Everything location-specific is an environment variable (`src/config.mjs`), so t
 | `DECISIONS_MODEL` | `sonnet` | model for summarizing sessions that didn't file a brief. Summaries always run on the Claude Code login: `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from their environment |
 
 The server calls the `herdr` on its own machine, so it runs on the box with herdr, and your local herdr attaches there as usual. Before exposing it beyond a tunnel, put sign-in in front of it: the token alone guards the API, not the pages.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

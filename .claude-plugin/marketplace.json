@@ -1,7 +1,7 @@
 {
   "name": "decision-inbox",
   "description": "The decision inbox for Claude Code sessions in herdr",
-  "owner": { "name": "Quinn" },
+  "owner": { "name": "Andrew Sprouse" },
   "plugins": [
     {
       "name": "decisions",

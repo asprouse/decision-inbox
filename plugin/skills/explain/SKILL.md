@@ -1,7 +1,7 @@
 ---
 name: explain
 description: Write a visual explainer, an HTML page with diagrams and standard components served by the local decision inbox. Use when asked to explain something visually or as a page, for a diagram or explainer of a design, change or decision, or when the decision inbox asks for one.
-allowed-tools: Bash(~/code/decision-inbox/bin/decisions.mjs:*), Bash(/Users/als/code/decision-inbox/bin/decisions.mjs:*)
+allowed-tools: Bash(~/code/decision-inbox/bin/decisions.mjs:*)
 ---
 
 # Visual explainer

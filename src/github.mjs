@@ -18,7 +18,7 @@ export function refsIn(text, github) {
     else if (m[4]) refs.add(`${m[4]}/${m[5]}#${m[6]}`);
     else if (m[7] && owner) refs.add(`${owner}/${m[7]}#${m[8]}`);
     else if (m[9] && owner && repo) {
-      // "lunapark-infra #237" or "infra #237" names another repo; a bare #237 there isn't ours.
+      // "webapp-infra #237" or "infra #237" names another repo; a bare #237 there isn't ours.
       const before = s.slice(Math.max(0, m.index - 40), m.index).match(/([\w.-]+)\s+$/)?.[1] ?? "";
       if (before.includes("-") || /^(infra|repo)$/i.test(before)) continue;
       refs.add(`${owner}/${repo}#${m[9]}`);

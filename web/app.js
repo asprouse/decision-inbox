@@ -127,7 +127,10 @@ function renderList() {
 
 // Turns PR and ticket references into links: full URLs, owner/repo#123, repo#123 (a repo in the
 // same GitHub org as the session), #123 (the session's own repo) and Linear ids like QUI-123.
-const LINK = /(https?:\/\/[^\s)"'<>]+)|\b([\w.-]+\/[\w.-]+)#(\d+)\b|(?<![\w/.-])([a-z][a-z0-9_.-]{2,})#(\d+)\b|(?<![\w/])#(\d{2,6})\b|\b(QUI-\d+)\b/g;
+// Ticket ids become links to your Linear workspace, when one is set (DECISIONS_LINEAR_WORKSPACE).
+const LINEAR = document.querySelector('meta[name="decisions-linear"]')?.content ?? "";
+const TICKETS = document.querySelector('meta[name="decisions-tickets"]')?.content || "(?!)";
+const LINK = new RegExp(`(https?:\\/\\/[^\\s)"'<>]+)|\\b([\\w.-]+\\/[\\w.-]+)#(\\d+)\\b|(?<![\\w/.-])([a-z][a-z0-9_.-]{2,})#(\\d+)\\b|(?<![\\w/])#(\\d{2,6})\\b|\\b(${LINEAR ? TICKETS : "(?!)"})\\b`, "g");
 function githubOwner(i) {
   // The session's own org, or else the org of any session that has a GitHub remote.
   return i.github?.split("/")[0] ?? st.data?.items.find((x) => x.github)?.github.split("/")[0] ?? null;
@@ -146,7 +149,7 @@ function linkify(text, i) {
           ? owner && `https://github.com/${owner}/${shortRepo}/pull/${shortNum}`
           : num
             ? i.github && `https://github.com/${i.github}/pull/${num}`
-            : `https://linear.app/meetquinn/issue/${ticket}`);
+            : `https://linear.app/${LINEAR}/issue/${ticket}`);
     if (!href) continue;
     out.push(text.slice(last, m.index), h("a", { href, target: "_blank", rel: "noopener" }, all));
     last = m.index + all.length;

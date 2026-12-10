@@ -13,7 +13,7 @@ async function git(cwd, ...args) {
   return stdout.trim();
 }
 
-// "git@github.com:MeetQuinn/lunapark.git" or "https://github.com/MeetQuinn/lunapark" → "MeetQuinn/lunapark"
+// "git@github.com:acme/webapp.git" or "https://github.com/acme/webapp" → "acme/webapp"
 function githubRepo(remote) {
   return remote.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1] ?? null;
 }
